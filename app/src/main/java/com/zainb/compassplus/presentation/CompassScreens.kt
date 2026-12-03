@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
@@ -82,6 +83,7 @@ import androidx.wear.compose.material3.ScrollIndicator
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.TextDefaults
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.TitleCard
@@ -607,15 +609,7 @@ private fun BearingManualInput(
     }
     WatchList {
         item { Header(R.string.bearing_lock) }
-        item {
-            Text(
-                text = stringResource(R.string.bearing_prompt),
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
+        item { ListText(stringResource(R.string.bearing_prompt)) }
         item {
             val fieldLabel = stringResource(R.string.bearing_field)
             val placeholder = stringResource(R.string.bearing_placeholder)
@@ -660,12 +654,9 @@ private fun BearingManualInput(
         }
         if (currentText.isNotEmpty() && parsedValue == null) {
             item {
-                Text(
+                ListText(
                     text = stringResource(R.string.bearing_invalid),
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
@@ -790,14 +781,9 @@ internal fun CalibrationScreen(available: Boolean, accuracy: Int?, fieldStrength
                 )
             }
             item {
-                Text(
+                ListText(
                     text = stringResource(R.string.calibration_instructions),
-                    modifier = Modifier
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         } else {
@@ -954,6 +940,39 @@ private fun WatchList(
             content = content,
         )
     }
+}
+
+/**
+ * Body text as a list item. Plain text is not a Material surface, so it carries the scroll
+ * transform itself rather than through a `transformation` parameter.
+ */
+@Composable
+private fun TransformingLazyColumnItemScope.ListText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    val spec = rememberTransformationSpec()
+    val transformation = SurfaceTransformation(spec)
+    Text(
+        text = text,
+        modifier = modifier
+            .fillMaxWidth()
+            .transformedHeight(this, spec)
+            .graphicsLayer {
+                with(transformation) {
+                    applyContentTransformation()
+                    applyContainerTransformation()
+                }
+            }
+            .minimumVerticalContentPadding(
+                TextDefaults.minimumTopListContentPadding,
+                TextDefaults.minimumBottomListContentPadding,
+            ),
+        color = color,
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 @Composable

@@ -34,6 +34,12 @@ import com.zainb.compassplus.sensors.CompassSensors
 
 class MainActivity : ComponentActivity() {
     private val storage by lazy { getSharedPreferences("compass", MODE_PRIVATE) }
+
+    /**
+     * State that must not follow the user to a new watch, kept out of backups by
+     * `res/xml/data_extraction_rules.xml`.
+     */
+    private val deviceState by lazy { getSharedPreferences("compass_device", MODE_PRIVATE) }
     private val locationPermissions = arrayOf(
         Manifest.permission.ACCESS_FINE_LOCATION,
         Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -94,7 +100,7 @@ class MainActivity : ComponentActivity() {
     private fun updatePermissionState() {
         val state = resolveLocationPermissionState(
             granted = hasLocationPermission(),
-            askedBefore = storage.getBoolean("asked_for_location", false),
+            askedBefore = deviceState.getBoolean("asked_for_location", false),
             shouldShowRationale = shouldShowLocationRationale(),
         )
         locationGranted = state.granted
@@ -115,7 +121,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchLocationRequest() {
-        storage.edit { putBoolean("asked_for_location", true) }
+        deviceState.edit { putBoolean("asked_for_location", true) }
         locationRequest.launch(locationPermissions)
     }
 

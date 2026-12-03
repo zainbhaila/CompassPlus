@@ -8,6 +8,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.locationtech.proj4j.CRSFactory
+import org.locationtech.proj4j.CoordinateTransform
 import org.locationtech.proj4j.CoordinateTransformFactory
 import org.locationtech.proj4j.ProjCoordinate
 
@@ -34,6 +35,29 @@ internal fun toDms(value: Double): Dms {
 
 internal data class Utm(val zone: Int, val north: Boolean, val easting: Int, val northing: Int)
 
+private val crsFactory = CRSFactory()
+private val transformFactory = CoordinateTransformFactory()
+private val wgs84 = crsFactory.createFromParameters("WGS 84", "+proj=longlat +datum=WGS84")
+
+/**
+ * Cache of one transform per UTM zone and hemisphere. Building a transform parses a proj string,
+ * which is too costly to repeat for every location fix. Access is guarded because neither the
+ * cache nor [CoordinateTransform.transform] is thread safe.
+ */
+private val utmTransforms = HashMap<Int, CoordinateTransform>()
+
+private fun projectToUtm(zone: Int, north: Boolean, latitude: Double, longitude: Double) =
+    synchronized(utmTransforms) {
+        val transform = utmTransforms.getOrPut(if (north) zone else -zone) {
+            val hemisphere = if (north) "" else " +south"
+            val target = crsFactory.createFromParameters(
+                "UTM", "+proj=utm +zone=$zone +datum=WGS84 +units=m$hemisphere",
+            )
+            transformFactory.createTransform(wgs84, target)
+        }
+        transform.transform(ProjCoordinate(longitude, latitude), ProjCoordinate())
+    }
+
 internal fun toUtm(latitude: Double, longitude: Double): Utm? {
     if (latitude !in -80.0..84.0 || longitude !in -180.0..180.0) return null
 
@@ -49,14 +73,7 @@ internal fun toUtm(latitude: Double, longitude: Double): Utm? {
         else -> (((longitude + 180) / 6).toInt() + 1).coerceAtMost(60)
     }
     val north = latitude >= 0
-    val crs = CRSFactory()
-    val source = crs.createFromParameters("WGS 84", "+proj=longlat +datum=WGS84")
-    val hemisphere = if (north) "" else " +south"
-    val target = crs.createFromParameters(
-        "UTM", "+proj=utm +zone=$zone +datum=WGS84 +units=m$hemisphere",
-    )
-    val projected = CoordinateTransformFactory().createTransform(source, target)
-        .transform(ProjCoordinate(longitude, latitude), ProjCoordinate())
+    val projected = projectToUtm(zone, north, latitude, longitude)
     return Utm(zone, north, projected.x.roundToInt(), projected.y.roundToInt())
 }
 

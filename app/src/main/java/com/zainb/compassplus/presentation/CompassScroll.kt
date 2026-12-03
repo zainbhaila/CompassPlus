@@ -164,33 +164,20 @@ private class CompassSectionSnapFlingBehavior(
             return initialVelocity
         }
 
-        val layoutInfo = state.layoutInfo
-        val snapItems = compassSnapItemIndices(layoutInfo.totalItemsCount)
+        val metrics = state.compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
+        val snapItems = metrics.snapItemIndices
         if (snapItems.isEmpty()) return 0f
 
-        val distances = snapItems.map { itemIndex ->
-            clampedDistanceToItemCenter(
-                state = state,
-                targetItemIndex = itemIndex,
-                defaultActionHeightPx = defaultActionHeightPx,
-                defaultSpacingPx = defaultSpacingPx,
-            )
-        }
         val targetItemIndex = selectCompassSnapTarget(
             snapItemIndices = snapItems,
-            distancesPx = distances,
+            distancesPx = metrics.sectionDistances,
             initialVelocityPx = initialVelocity,
             velocityThresholdPx = velocityThresholdPx,
             lastScrolledForward = state.lastScrolledForward,
             lastScrolledBackward = state.lastScrolledBackward,
         )
 
-        val initialDistance = clampedDistanceToItemCenter(
-            state = state,
-            targetItemIndex = targetItemIndex,
-            defaultActionHeightPx = defaultActionHeightPx,
-            defaultSpacingPx = defaultSpacingPx,
-        )
+        val initialDistance = metrics.sectionDistance(snapItems.indexOf(targetItemIndex))
         if (abs(initialDistance) <= 0.5f) return 0f
 
         val alignedVelocity = if (initialDistance * initialVelocity > 0f) {
@@ -224,13 +211,10 @@ private class CompassSectionSnapFlingBehavior(
             }
         }
 
-        // Settle any tiny residual once off-screen items have entered the measured layout.
-        val residual = clampedDistanceToItemCenter(
-            state = state,
-            targetItemIndex = targetItemIndex,
-            defaultActionHeightPx = defaultActionHeightPx,
-            defaultSpacingPx = defaultSpacingPx,
-        )
+        // Settle any tiny residual once off-screen items have entered the measured layout. This
+        // needs a fresh snapshot, since the animation above changed the layout it was based on.
+        val residual = state.compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
+            .clampedDistanceToItemCenter(targetItemIndex)
         if (
             abs(residual) > 1f &&
             ((residual > 0f && state.canScrollForward) || (residual < 0f && state.canScrollBackward))
@@ -258,113 +242,125 @@ private class CompassSectionRotarySnapLayoutInfoProvider(
     private val defaultActionHeightPx: Float,
     private val defaultSpacingPx: Float,
 ) : RotarySnapLayoutInfoProvider {
-    private fun snapItems(): List<Int> = compassSnapItemIndices(state.layoutInfo.totalItemsCount)
+    // Each property takes a single layout snapshot, so one rotary event measures one consistent
+    // layout instead of re-reading `layoutInfo` for every section.
+    private fun metrics(): CompassSnapMetrics =
+        state.compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
 
     override val totalItemCount: Int
-        get() = snapItems().size
+        get() = compassSnapItemIndices(state.layoutInfo.totalItemsCount).size
 
     override val currentItemIndex: Int
-        get() {
-            val items = snapItems()
-            if (items.isEmpty()) return 0
-            var bestSection = 0
-            var bestAbsDistance = Float.MAX_VALUE
-            items.forEachIndexed { sectionIndex, itemIndex ->
-                val dist = abs(
-                    clampedDistanceToItemCenter(
-                        state = state,
-                        targetItemIndex = itemIndex,
-                        defaultActionHeightPx = defaultActionHeightPx,
-                        defaultSpacingPx = defaultSpacingPx,
-                    ),
-                )
-                if (dist < bestAbsDistance) {
-                    bestAbsDistance = dist
-                    bestSection = sectionIndex
-                }
-            }
-            return bestSection
-        }
+        get() = metrics().currentSection
 
     override val currentItemOffset: Float
         get() {
-            val items = snapItems()
-            if (items.isEmpty()) return 0f
-            val section = currentItemIndex.coerceIn(0, items.lastIndex)
-            val distance = clampedDistanceToItemCenter(
-                state = state,
-                targetItemIndex = items[section],
-                defaultActionHeightPx = defaultActionHeightPx,
-                defaultSpacingPx = defaultSpacingPx,
-            )
+            val metrics = metrics()
+            if (metrics.snapItemIndices.isEmpty()) return 0f
             // RotarySnapHandler scrolls by `-currentItemOffset` to center the current section.
-            return -distance
+            return -metrics.sectionDistance(metrics.currentSection)
         }
 
     override val averageItemSize: Float
         get() {
-            val info = state.layoutInfo
-            val viewportHeight = info.viewportSize.height.toFloat()
-            if (viewportHeight <= 0f) return defaultActionHeightPx * 3f
-            val section = currentItemIndex
-            return if (section <= 1) {
-                // Distance between the full-screen dial and the 3-button actions section.
-                viewportHeight * 0.5f + defaultActionHeightPx * 1.5f + defaultSpacingPx * 2f
-            } else {
-                estimateNonFaceItemHeight(info, defaultActionHeightPx) + defaultSpacingPx
+            val metrics = metrics()
+            return metrics.sectionStride(metrics.currentSection)
+        }
+}
+
+/**
+ * An immutable view of one [TransformingLazyColumnState] layout pass, used to measure how far each
+ * snap section sits from the viewport centre. Distances are computed once per instance and reused,
+ * so a single scroll or rotary event walks the visible items only once.
+ */
+private class CompassSnapMetrics(
+    private val layoutInfo: TransformingLazyColumnLayoutInfo,
+    private val anchorIndex: Int,
+    private val anchorScrollOffset: Int,
+    private val canScrollForward: Boolean,
+    private val canScrollBackward: Boolean,
+    private val defaultActionHeightPx: Float,
+    private val defaultSpacingPx: Float,
+) {
+    val snapItemIndices: List<Int> = compassSnapItemIndices(layoutInfo.totalItemsCount)
+
+    private val viewportHeight: Float = layoutInfo.viewportSize.height.toFloat()
+
+    /** Mean measured height of the on-screen items below the dial, for items not yet measured. */
+    private val fallbackItemHeight: Float = run {
+        var sum = 0
+        var count = 0
+        layoutInfo.visibleItems.forEach { item ->
+            if (item.index > DIAL_ITEM_INDEX) {
+                sum += item.measuredHeight
+                count++
             }
         }
-}
-
-private fun clampedDistanceToItemCenter(
-    state: TransformingLazyColumnState,
-    targetItemIndex: Int,
-    defaultActionHeightPx: Float,
-    defaultSpacingPx: Float,
-): Float {
-    val rawDistance = estimateDistanceToItemCenter(
-        layoutInfo = state.layoutInfo,
-        anchorIndex = state.anchorItemIndex,
-        anchorScrollOffset = state.anchorItemScrollOffset,
-        targetItemIndex = targetItemIndex,
-        defaultActionHeightPx = defaultActionHeightPx,
-        defaultSpacingPx = defaultSpacingPx,
-    )
-    if (rawDistance > 0f) {
-        if (!state.canScrollForward) return 0f
-        val info = state.layoutInfo
-        val lastVisible = info.visibleItems.lastOrNull()
-        if (lastVisible != null && lastVisible.index == info.totalItemsCount - 1) {
-            val viewportHeight = info.viewportSize.height.toFloat()
-            val minBottomPadding = viewportHeight * LARGE_ITEM_PADDING_FRACTION
-            val maxRemainingForward =
-                (lastVisible.offset + lastVisible.transformedHeight - (viewportHeight - minBottomPadding))
-                    .coerceAtLeast(0f)
-            return rawDistance.coerceAtMost(maxRemainingForward)
-        }
-    } else if (rawDistance < 0f && !state.canScrollBackward) {
-        return 0f
+        if (count == 0) defaultActionHeightPx else sum.toFloat() / count
     }
-    return rawDistance
-}
 
-private fun estimateDistanceToItemCenter(
-    layoutInfo: TransformingLazyColumnLayoutInfo,
-    anchorIndex: Int,
-    anchorScrollOffset: Int,
-    targetItemIndex: Int,
-    defaultActionHeightPx: Float,
-    defaultSpacingPx: Float,
-): Float {
-    val baseDistance = -anchorScrollOffset.toFloat()
-    if (targetItemIndex == anchorIndex) return baseDistance
+    /** Signed scroll distance to centre each entry of [snapItemIndices]. */
+    val sectionDistances: List<Float> by
+        lazy(LazyThreadSafetyMode.NONE) {
+            snapItemIndices.map { clampedDistanceToItemCenter(it) }
+        }
 
-    val visibleByIndex = layoutInfo.visibleItems.associateBy { it.index }
-    val viewportHeight = layoutInfo.viewportSize.height.toFloat()
-    val fallbackItemHeight = estimateNonFaceItemHeight(layoutInfo, defaultActionHeightPx)
+    /** Index into [snapItemIndices] of the section nearest the viewport centre. */
+    val currentSection: Int by
+        lazy(LazyThreadSafetyMode.NONE) {
+            var bestSection = 0
+            var bestAbsDistance = Float.MAX_VALUE
+            sectionDistances.forEachIndexed { sectionIndex, distance ->
+                val absDistance = abs(distance)
+                if (absDistance < bestAbsDistance) {
+                    bestAbsDistance = absDistance
+                    bestSection = sectionIndex
+                }
+            }
+            bestSection
+        }
 
-    fun itemHeight(index: Int): Float {
-        visibleByIndex[index]?.let { return it.measuredHeight.toFloat() }
+    fun sectionDistance(section: Int): Float = sectionDistances.getOrElse(section) { 0f }
+
+    /** Scroll distance the rotary handler should treat as one section step. */
+    fun sectionStride(section: Int): Float {
+        if (viewportHeight <= 0f) return defaultActionHeightPx * 3f
+        return if (section <= 1) {
+            // Distance between the full-screen dial and the 3-button actions section.
+            viewportHeight * 0.5f + defaultActionHeightPx * 1.5f + defaultSpacingPx * 2f
+        } else {
+            fallbackItemHeight + defaultSpacingPx
+        }
+    }
+
+    /** Scroll distance that centres [targetItemIndex], clamped so it cannot overrun the ends. */
+    fun clampedDistanceToItemCenter(targetItemIndex: Int): Float {
+        val rawDistance = estimateDistanceToItemCenter(targetItemIndex)
+        if (rawDistance > 0f) {
+            if (!canScrollForward) return 0f
+            val lastVisible = layoutInfo.visibleItems.lastOrNull()
+            if (lastVisible != null && lastVisible.index == layoutInfo.totalItemsCount - 1) {
+                val minBottomPadding = viewportHeight * LARGE_ITEM_PADDING_FRACTION
+                val maxRemainingForward =
+                    (
+                        lastVisible.offset + lastVisible.transformedHeight -
+                            (viewportHeight - minBottomPadding)
+                        ).coerceAtLeast(0f)
+                return rawDistance.coerceAtMost(maxRemainingForward)
+            }
+        } else if (rawDistance < 0f && !canScrollBackward) {
+            return 0f
+        }
+        return rawDistance
+    }
+
+    private fun measuredHeight(index: Int): Int? {
+        layoutInfo.visibleItems.forEach { if (it.index == index) return it.measuredHeight }
+        return null
+    }
+
+    private fun itemHeight(index: Int): Float {
+        measuredHeight(index)?.let { return it.toFloat() }
         return if (index == DIAL_ITEM_INDEX && viewportHeight > 0f) {
             viewportHeight
         } else {
@@ -372,25 +368,34 @@ private fun estimateDistanceToItemCenter(
         }
     }
 
-    var stepSum = 0f
-    if (targetItemIndex > anchorIndex) {
-        for (i in anchorIndex until targetItemIndex) {
-            stepSum += itemHeight(i) * 0.5f + defaultSpacingPx + itemHeight(i + 1) * 0.5f
+    private fun estimateDistanceToItemCenter(targetItemIndex: Int): Float {
+        val baseDistance = -anchorScrollOffset.toFloat()
+        if (targetItemIndex == anchorIndex) return baseDistance
+
+        var stepSum = 0f
+        return if (targetItemIndex > anchorIndex) {
+            for (i in anchorIndex until targetItemIndex) {
+                stepSum += itemHeight(i) * 0.5f + defaultSpacingPx + itemHeight(i + 1) * 0.5f
+            }
+            baseDistance + stepSum
+        } else {
+            for (i in anchorIndex downTo targetItemIndex + 1) {
+                stepSum += itemHeight(i) * 0.5f + defaultSpacingPx + itemHeight(i - 1) * 0.5f
+            }
+            baseDistance - stepSum
         }
-        return baseDistance + stepSum
-    } else {
-        for (i in anchorIndex downTo targetItemIndex + 1) {
-            stepSum += itemHeight(i) * 0.5f + defaultSpacingPx + itemHeight(i - 1) * 0.5f
-        }
-        return baseDistance - stepSum
     }
 }
 
-private fun estimateNonFaceItemHeight(
-    layoutInfo: TransformingLazyColumnLayoutInfo,
+private fun TransformingLazyColumnState.compassSnapMetrics(
     defaultActionHeightPx: Float,
-): Float {
-    val nonFaceVisible = layoutInfo.visibleItems.filter { it.index > DIAL_ITEM_INDEX }
-    if (nonFaceVisible.isEmpty()) return defaultActionHeightPx
-    return nonFaceVisible.sumOf { it.measuredHeight }.toFloat() / nonFaceVisible.size
-}
+    defaultSpacingPx: Float,
+): CompassSnapMetrics = CompassSnapMetrics(
+    layoutInfo = layoutInfo,
+    anchorIndex = anchorItemIndex,
+    anchorScrollOffset = anchorItemScrollOffset,
+    canScrollForward = canScrollForward,
+    canScrollBackward = canScrollBackward,
+    defaultActionHeightPx = defaultActionHeightPx,
+    defaultSpacingPx = defaultSpacingPx,
+)

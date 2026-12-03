@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.zainb.compassplus.math.normalizeBearing
 import com.zainb.compassplus.math.shortestTurn
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -103,10 +102,8 @@ internal class CompassSensors internal constructor(
     internal fun onPressureSample(raw: Float) {
         if (!raw.isFinite() || raw <= 0f) return
         val current = pressure
-        val next = if (current == null) raw else current + 0.25f * (raw - current)
-        if (current == null || abs(next - current) > 0f) {
-            pressure = next
-        }
+        // Publish the unrounded filtered value; callers round only for display.
+        pressure = if (current == null) raw else current + 0.25f * (raw - current)
     }
 
     internal fun onRotationVectorSample(values: FloatArray) {
