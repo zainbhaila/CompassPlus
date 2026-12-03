@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle inner compass ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,32A22,22 0 1,1 54,76A22,22 0 1,1 54,32Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#38FFFFFF" />
+
+    <!-- East point (White / Silver) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M84,54L60.5,47.5L54,54Z" />
+    <path
+        android:fillColor="#B8C4CE"
+        android:pathData="M84,54L54,54L60.5,60.5Z" />
+
+    <!-- West point (White / Silver) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,54L54,54L47.5,47.5Z" />
+    <path
+        android:fillColor="#B8C4CE"
+        android:pathData="M24,54L47.5,60.5L54,54Z" />
+
+    <!-- North point (Red) -->
+    <path
+        android:fillColor="#FF5252"
+        android:pathData="M54,24L47.5,47.5L54,54Z" />
+    <path
+        android:fillColor="#D93636"
+        android:pathData="M54,24L54,54L60.5,47.5Z" />
+
+    <!-- South point (Blue) -->
+    <path
+        android:fillColor="#5C9DFF"
+        android:pathData="M54,84L47.5,60.5L54,54Z" />
+    <path
+        android:fillColor="#2F74E0"
+        android:pathData="M54,84L54,54L60.5,60.5Z" />
+
+    <!-- Center pivot -->
+    <path
+        android:fillColor="#12161F"
+        android:pathData="M54,51.2A2.8,2.8 0 1,1 54,56.8A2.8,2.8 0 1,1 54,51.2Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,52.6A1.4,1.4 0 1,1 54,55.4A1.4,1.4 0 1,1 54,52.6Z" />
+</vector>
