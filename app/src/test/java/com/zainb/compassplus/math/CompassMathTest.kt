@@ -16,6 +16,16 @@ class CompassMathTest {
     }
 
     @Test
+    fun bearingInputAcceptsBothNorthEndpointsAndRejectsOutOfRangeValues() {
+        assertEquals(0, parseBearing("0"))
+        assertEquals(0, parseBearing("360"))
+        assertEquals(359, parseBearing(" 359 "))
+        for (invalid in listOf("", "-1", "361", "12.5", "east")) {
+            assertNull(parseBearing(invalid))
+        }
+    }
+
+    @Test
     fun bearingCorrectionCrossesNorthInTheShorterDirection() {
         assertEquals(20f, shortestTurn(350f, 10f), 0.001f)
         assertEquals(-20f, shortestTurn(10f, 350f), 0.001f)

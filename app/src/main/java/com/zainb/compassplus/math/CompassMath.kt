@@ -19,6 +19,9 @@ internal fun shortestTurn(from: Float, to: Float): Float =
 internal fun defaultBearingSelection(target: Int?, heading: Float?): Int =
     target?.mod(360) ?: heading?.roundToInt()?.mod(360) ?: 0
 
+internal fun parseBearing(text: String): Int? =
+    text.trim().toIntOrNull()?.takeIf { it in 0..360 }?.rem(360)
+
 internal fun metersToUnits(meters: Double, imperial: Boolean): Int =
     (if (imperial) meters / 0.3048 else meters).roundToInt()
 

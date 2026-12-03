@@ -4,6 +4,7 @@ import android.hardware.SensorManager
 import android.text.format.DateFormat
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,24 +14,44 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -79,10 +100,12 @@ import com.zainb.compassplus.location.LocationStatus
 import com.zainb.compassplus.math.CardinalDirections
 import com.zainb.compassplus.math.formatBorderCoordinates
 import com.zainb.compassplus.math.metersToUnits
+import com.zainb.compassplus.math.parseBearing
 import com.zainb.compassplus.math.toDms
 import com.zainb.compassplus.math.toUtm
 import com.zainb.compassplus.presentation.theme.CompassPlusTheme
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 internal data class CompassUiState(
     val preferences: CompassPreferences,
@@ -430,20 +453,47 @@ private fun dmsReading(value: Double, hemisphere: String): String {
 internal fun BearingScreen(
     initialBearing: Int,
     hasLockedTarget: Boolean,
+    initialManualEntry: Boolean = false,
     onSet: (Int?) -> Unit,
 ) {
     val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
     val pickerState = rememberPickerState(
         initialNumberOfOptions = 360,
         initiallySelectedIndex = initialBearing.mod(360),
         shouldRepeatOptions = true,
     )
+    var manualEntry by rememberSaveable { mutableStateOf(initialManualEntry) }
+    val textFieldState = rememberTextFieldState(initialBearing.mod(360).toString())
+
+    fun openManualEntry() {
+        textFieldState.setTextAndPlaceCursorAtEnd(pickerState.selectedOptionIndex.toString())
+        manualEntry = true
+    }
+
+    if (manualEntry) {
+        BearingManualInput(
+            textFieldState = textFieldState,
+            hasLockedTarget = hasLockedTarget,
+            onConfirm = onSet,
+            onClear = { onSet(null) },
+            onUseWheel = {
+                parseBearing(textFieldState.text.toString())?.let { valid ->
+                    scope.launch { pickerState.scrollToOption(valid) }
+                }
+                manualEntry = false
+            },
+        )
+        return
+    }
+
     val scheme = MaterialTheme.colorScheme
+    val enterBearingLabel = stringResource(R.string.enter_bearing)
     ScreenScaffold(timeText = {}) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 14.dp, bottom = 10.dp, start = 16.dp, end = 16.dp),
+                .padding(top = 14.dp, bottom = 12.dp, start = 16.dp, end = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -457,6 +507,7 @@ internal fun BearingScreen(
             )
             Picker(
                 state = pickerState,
+                onSelected = ::openManualEntry,
                 contentDescription = {
                     val degrees = pickerState.selectedOptionIndex
                     resources.getQuantityString(R.plurals.bearing_accessibility, degrees, degrees)
@@ -466,16 +517,40 @@ internal fun BearingScreen(
                     .fillMaxWidth(),
                 verticalSpacing = 2.dp,
             ) { optionIndex ->
-                Text(
-                    text = stringResource(R.string.degrees, optionIndex),
-                    style = MaterialTheme.typography.numeralSmall,
-                    color = if (optionIndex == selectedOptionIndex) {
-                        scheme.primary
-                    } else {
-                        scheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                )
+                val isSelected = optionIndex == selectedOptionIndex
+                Row(
+                    modifier = Modifier
+                        .then(
+                            if (isSelected) {
+                                Modifier
+                                    .background(scheme.surfaceContainer, CircleShape)
+                                    .clickable(
+                                        onClickLabel = enterBearingLabel,
+                                        onClick = ::openManualEntry,
+                                    )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.degrees, optionIndex),
+                        style = MaterialTheme.typography.numeralSmall,
+                        color = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    if (isSelected) {
+                        Icon(
+                            imageVector = EditVector,
+                            contentDescription = enterBearingLabel,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
@@ -504,6 +579,146 @@ internal fun BearingScreen(
             }
         }
     }
+}
+
+private val BearingDigitsTransformation = InputTransformation {
+    val digits = asCharSequence().filter(Char::isDigit).take(3)
+    if (digits.toString() != asCharSequence().toString()) {
+        replace(0, length, digits)
+    }
+}
+
+@Composable
+private fun BearingManualInput(
+    textFieldState: TextFieldState,
+    hasLockedTarget: Boolean,
+    onConfirm: (Int) -> Unit,
+    onClear: () -> Unit,
+    onUseWheel: () -> Unit,
+) {
+    val currentText = textFieldState.text.toString()
+    val parsedValue = parseBearing(currentText)
+    val focusRequester = remember { FocusRequester() }
+    val inspectionMode = LocalInspectionMode.current
+    if (!inspectionMode) {
+        LaunchedEffect(Unit) {
+            focusRequester.requestFocus()
+        }
+    }
+    WatchList {
+        item { Header(R.string.bearing_lock) }
+        item {
+            Text(
+                text = stringResource(R.string.bearing_prompt),
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        item {
+            val fieldLabel = stringResource(R.string.bearing_field)
+            val placeholder = stringResource(R.string.bearing_placeholder)
+            val scheme = MaterialTheme.colorScheme
+            BasicTextField(
+                state = textFieldState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .background(scheme.surfaceContainer, CircleShape)
+                    .semantics { contentDescription = fieldLabel }
+                    .heightIn(min = 48.dp)
+                    .padding(vertical = 8.dp, horizontal = 20.dp),
+                inputTransformation = BearingDigitsTransformation,
+                textStyle = MaterialTheme.typography.numeralExtraSmall.copy(
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                ),
+                lineLimits = TextFieldLineLimits.SingleLine,
+                cursorBrush = SolidColor(scheme.primary),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                onKeyboardAction = {
+                    parseBearing(textFieldState.text.toString())?.let(onConfirm)
+                },
+                decorator = { innerField ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (textFieldState.text.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                color = scheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.numeralExtraSmall,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        innerField()
+                    }
+                },
+            )
+        }
+        if (currentText.isNotEmpty() && parsedValue == null) {
+            item {
+                Text(
+                    text = stringResource(R.string.bearing_invalid),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        item {
+            WatchAction(
+                label = R.string.lock_bearing,
+                onClick = { parsedValue?.let(onConfirm) },
+                enabled = parsedValue != null,
+            )
+        }
+        item {
+            WatchAction(
+                label = R.string.use_wheel_picker,
+                onClick = onUseWheel,
+            )
+        }
+        if (hasLockedTarget) {
+            item {
+                WatchAction(
+                    label = R.string.clear_bearing,
+                    onClick = onClear,
+                )
+            }
+        }
+    }
+}
+
+private val EditVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Edit",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(3f, 17.25f)
+            verticalLineTo(21f)
+            horizontalLineToRelative(3.75f)
+            lineTo(17.81f, 9.94f)
+            lineToRelative(-3.75f, -3.75f)
+            lineTo(3f, 17.25f)
+            close()
+            moveTo(20.71f, 7.04f)
+            curveToRelative(0.39f, -0.39f, 0.39f, -1.02f, 0f, -1.41f)
+            lineToRelative(-2.34f, -2.34f)
+            curveToRelative(-0.39f, -0.39f, -1.02f, -0.39f, -1.41f, 0f)
+            lineToRelative(-1.83f, 1.83f)
+            lineToRelative(3.75f, 3.75f)
+            lineToRelative(1.83f, -1.83f)
+            close()
+        }
+    }.build()
 }
 
 private val CheckVector: ImageVector by lazy {
@@ -863,8 +1078,22 @@ private fun CompassScreenPreview() {
 private fun BearingScreenPreview() {
     CompassPlusTheme {
         BearingScreen(
+            initialBearing = 0,
+            hasLockedTarget = true,
+            onSet = {},
+        )
+    }
+}
+
+@WearPreviewDevices
+@WearPreviewFontScales
+@Composable
+private fun BearingManualScreenPreview() {
+    CompassPlusTheme {
+        BearingScreen(
             initialBearing = 128,
             hasLockedTarget = true,
+            initialManualEntry = true,
             onSet = {},
         )
     }

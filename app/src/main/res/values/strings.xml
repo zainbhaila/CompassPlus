@@ -24,6 +24,12 @@
         <item quantity="one">Bearing %1$d degree</item>
         <item quantity="other">Bearing %1$d degrees</item>
     </plurals>
+    <string name="enter_bearing">Enter bearing</string>
+    <string name="use_wheel_picker">Use wheel picker</string>
+    <string name="bearing_prompt">Enter 0° to 360°</string>
+    <string name="bearing_placeholder">0–360</string>
+    <string name="bearing_field">Bearing in degrees</string>
+    <string name="bearing_invalid">Enter a whole number from 0 to 360</string>
     <string name="lock_bearing">Lock bearing</string>
     <string name="clear_bearing">Clear lock</string>
     <string name="sensor_accuracy">Compass accuracy</string>
