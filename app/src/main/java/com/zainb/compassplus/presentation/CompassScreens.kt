@@ -39,12 +39,10 @@ import androidx.wear.compose.foundation.AmbientModeManager
 import androidx.wear.compose.foundation.AmbientTickEffect
 import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumnDefaults
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CardDefaults
@@ -186,11 +184,8 @@ internal fun CompassScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            flingBehavior = TransformingLazyColumnDefaults.snapFlingBehavior(listState),
-            rotaryScrollableBehavior = RotaryScrollableDefaults.snapBehavior(
-                scrollableState = listState,
-                snapSensitivity = 1.0f,
-            ),
+            flingBehavior = rememberCompassSnapFlingBehavior(listState),
+            rotaryScrollableBehavior = rememberCompassRotarySnapBehavior(listState),
         ) {
             item(key = "face", contentType = "face") {
                 CompassFace(
@@ -741,11 +736,6 @@ private fun WatchList(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(verticalSpacing),
-            flingBehavior = TransformingLazyColumnDefaults.snapFlingBehavior(state),
-            rotaryScrollableBehavior = RotaryScrollableDefaults.snapBehavior(
-                scrollableState = state,
-                snapSensitivity = RotaryScrollableDefaults.HighSnapSensitivity,
-            ),
             content = content,
         )
     }
