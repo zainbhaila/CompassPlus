@@ -1,43 +1,43 @@
 package com.zainb.compassplus.presentation
 
 import android.hardware.SensorManager
-import android.location.Location
+import android.text.format.DateFormat
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.AmbientModeManager
+import androidx.wear.compose.foundation.AmbientTickEffect
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnDefaults
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
@@ -47,9 +47,15 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.FilledIconButton
+import androidx.wear.compose.material3.FilledTonalIconButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.Picker
 import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.ScreenScaffoldDefaults
@@ -57,34 +63,63 @@ import androidx.wear.compose.material3.ScrollIndicator
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import androidx.wear.compose.material3.rememberPickerState
+import androidx.wear.compose.material3.timeTextCurvedText
+import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
+import androidx.wear.compose.ui.tooling.preview.WearPreviewFontScales
 import com.zainb.compassplus.R
+import com.zainb.compassplus.data.CompassPreferences
+import com.zainb.compassplus.data.CoordinateFormat
+import com.zainb.compassplus.data.PressureUnit
+import com.zainb.compassplus.location.LocationSnapshot
+import com.zainb.compassplus.location.LocationStatus
+import com.zainb.compassplus.math.CardinalDirections
+import com.zainb.compassplus.math.formatBorderCoordinates
+import com.zainb.compassplus.math.metersToUnits
+import com.zainb.compassplus.math.toDms
+import com.zainb.compassplus.math.toUtm
+import com.zainb.compassplus.presentation.theme.CompassPlusTheme
 import kotlin.math.abs
+
+internal data class CompassUiState(
+    val preferences: CompassPreferences,
+    val headingProvider: () -> Float?,
+    val trueNorth: Boolean,
+    val compassAvailable: Boolean,
+    val accuracy: Int?,
+    val pressure: Float?,
+    val barometerAvailable: Boolean,
+    val locationStatus: LocationStatus,
+    val fix: LocationSnapshot?,
+    val gpsAltitudeMeters: Double?,
+    val target: Int?,
+    val locationSettingsRequired: Boolean,
+)
+
+internal data class CompassActions(
+    val onLocationPermission: () -> Unit = {},
+    val onLocationSettings: () -> Unit = {},
+    val onBearing: () -> Unit = {},
+    val onCalibrate: () -> Unit = {},
+    val onSettings: () -> Unit = {},
+)
 
 @Composable
 internal fun CompassScreen(
-    listState: TransformingLazyColumnState,
-    preferences: CompassPreferences,
-    headingProvider: () -> Float?,
-    trueNorth: Boolean,
-    compassAvailable: Boolean,
-    accuracy: Int?,
-    pressure: Float?,
-    barometerAvailable: Boolean,
-    locationStatus: LocationStatus,
-    fix: Location?,
-    target: Int?,
-    locationSettingsRequired: Boolean,
-    onLocationPermission: () -> Unit,
-    onLocationSettings: () -> Unit,
-    onBearing: () -> Unit,
-    onCalibrate: () -> Unit,
-    onSettings: () -> Unit,
+    state: CompassUiState,
+    listState: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
+    actions: CompassActions = CompassActions(),
 ) {
+    val preferences = state.preferences
+    val fix = state.fix
+    val cardinals = rememberCardinalDirections()
     val elevationUnit = stringResource(if (preferences.imperial) R.string.unit_ft else R.string.unit_m)
-    val pressureText = if (preferences.showBarometer) pressure?.let { hpa ->
+    val pressureText = if (preferences.showBarometer) state.pressure?.let { hpa ->
         val unit = preferences.pressureUnit
         stringResource(
             R.string.measurement,
@@ -94,23 +129,38 @@ internal fun CompassScreen(
     } else {
         null
     }
-    val barometricAltitudeMeters = if (preferences.showBarometer) pressure?.let { hpa ->
+    val barometricAltitudeMeters = if (preferences.showBarometer) state.pressure?.let { hpa ->
         SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, hpa).toDouble()
     } else {
         null
     }
     val barometricAltitudeText = barometricAltitudeMeters?.let { meters ->
-        stringResource(R.string.measurement, metersToUnits(meters, preferences.imperial).toString(), elevationUnit)
+        stringResource(
+            R.string.measurement,
+            metersToUnits(meters, preferences.imperial).toString(),
+            elevationUnit,
+        )
     }
-    val gpsAltitudeMeters = if (preferences.showBarometer) fix?.altitudeMeters() else null
+    val gpsAltitudeMeters = if (preferences.showBarometer) state.gpsAltitudeMeters else null
     val gpsAltitudeText = gpsAltitudeMeters?.let { meters ->
-        stringResource(R.string.measurement, metersToUnits(meters, preferences.imperial).toString(), elevationUnit)
+        stringResource(
+            R.string.measurement,
+            metersToUnits(meters, preferences.imperial).toString(),
+            elevationUnit,
+        )
     }
     val primaryAltitudeText = gpsAltitudeText ?: barometricAltitudeText
 
     val borderCoordinates = if (preferences.showDialReadings && preferences.showCoordinates && fix != null) {
-        remember(fix.latitude, fix.longitude, preferences.coordinateFormat) {
-            formatBorderCoordinates(fix.latitude, fix.longitude, preferences.coordinateFormat)
+        val locale = LocalConfiguration.current.locales[0]
+        remember(fix.latitude, fix.longitude, preferences.coordinateFormat, cardinals, locale) {
+            formatBorderCoordinates(
+                latitude = fix.latitude,
+                longitude = fix.longitude,
+                format = preferences.coordinateFormat,
+                cardinals = cardinals,
+                locale = locale,
+            )
         }
     } else {
         null
@@ -144,10 +194,10 @@ internal fun CompassScreen(
         ) {
             item(key = "face", contentType = "face") {
                 CompassFace(
-                    headingProvider = headingProvider,
-                    target = target,
-                    canCompare = preferences.magneticNorth || trueNorth,
-                    compassAvailable = compassAvailable,
+                    headingProvider = state.headingProvider,
+                    target = state.target,
+                    canCompare = preferences.magneticNorth || state.trueNorth,
+                    compassAvailable = state.compassAvailable,
                     modifier = Modifier.size(viewportWidth, viewportHeight),
                     showTime = preferences.showTime,
                     coordinates = borderCoordinates,
@@ -158,19 +208,19 @@ internal fun CompassScreen(
             item(key = "bearing", contentType = "action") {
                 WatchAction(
                     label = R.string.bearing_lock,
-                    onClick = onBearing,
+                    onClick = actions.onBearing,
                     modifier = itemHorizontalPadding,
-                    detail = target?.let { stringResource(R.string.target_bearing, it) },
-                    enabled = compassAvailable,
+                    detail = state.target?.let { stringResource(R.string.target_bearing, it) },
+                    enabled = state.compassAvailable,
                 )
             }
             item(key = "calibrate", contentType = "action") {
                 WatchAction(
                     label = R.string.calibrate,
-                    onClick = onCalibrate,
+                    onClick = actions.onCalibrate,
                     modifier = itemHorizontalPadding,
-                    detail = if (accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
-                        accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
+                    detail = if (state.accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
+                        state.accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
                     ) {
                         stringResource(R.string.low_accuracy)
                     } else {
@@ -181,7 +231,7 @@ internal fun CompassScreen(
             item(key = "settings", contentType = "action") {
                 WatchAction(
                     label = R.string.settings,
-                    onClick = onSettings,
+                    onClick = actions.onSettings,
                     modifier = itemHorizontalPadding,
                 )
             }
@@ -190,7 +240,7 @@ internal fun CompassScreen(
                     SensorCard(
                         title = R.string.barometer,
                         value = pressureText ?: stringResource(
-                            if (barometerAvailable) R.string.waiting_pressure
+                            if (state.barometerAvailable) R.string.waiting_pressure
                             else R.string.barometer_unavailable,
                         ),
                         modifier = itemHorizontalPadding,
@@ -199,7 +249,7 @@ internal fun CompassScreen(
                         },
                     )
                 }
-                if (barometerAvailable || gpsAltitudeText != null) {
+                if (state.barometerAvailable || gpsAltitudeText != null) {
                     item(key = "altitude", contentType = "card") {
                         SensorCard(
                             title = R.string.altimeter,
@@ -217,19 +267,19 @@ internal fun CompassScreen(
             }
             if (preferences.needsLocationPrompt) {
                 when {
-                    locationStatus == LocationStatus.PERMISSION_REQUIRED ->
+                    state.locationStatus == LocationStatus.PERMISSION_REQUIRED ->
                         item(key = "location_perm", contentType = "action") {
                             LocationPermissionAction(
-                                settingsRequired = locationSettingsRequired,
-                                onClick = onLocationPermission,
+                                settingsRequired = state.locationSettingsRequired,
+                                onClick = actions.onLocationPermission,
                                 modifier = itemHorizontalPadding,
                             )
                         }
-                    locationStatus == LocationStatus.DISABLED ->
+                    state.locationStatus == LocationStatus.DISABLED ->
                         item(key = "location_disabled", contentType = "action") {
                             WatchAction(
                                 label = R.string.enable_location,
-                                onClick = onLocationSettings,
+                                onClick = actions.onLocationSettings,
                                 modifier = itemHorizontalPadding,
                             )
                         }
@@ -239,6 +289,7 @@ internal fun CompassScreen(
                                 fix = fix,
                                 format = preferences.coordinateFormat,
                                 imperial = preferences.imperial,
+                                cardinals = cardinals,
                                 modifier = itemHorizontalPadding,
                             )
                         }
@@ -250,7 +301,7 @@ internal fun CompassScreen(
                                 R.string.true_north
                             },
                             value = stringResource(
-                                if (locationStatus == LocationStatus.UNAVAILABLE) {
+                                if (state.locationStatus == LocationStatus.UNAVAILABLE) {
                                     R.string.location_unavailable
                                 } else {
                                     R.string.waiting_location
@@ -266,42 +317,94 @@ internal fun CompassScreen(
 }
 
 @Composable
+internal fun CompassAmbientScreen(
+    ambientModeManager: AmbientModeManager? = LocalAmbientModeManager.current,
+) {
+    var ambientTick by remember { mutableIntStateOf(0) }
+    ambientModeManager?.AmbientTickEffect { ambientTick++ }
+    val timeFormat = TimeTextDefaults.timeFormat()
+    val baseTime = TimeTextDefaults.rememberTimeSource(timeFormat).currentTime()
+    val displayedTime = remember(baseTime, ambientTick, timeFormat) {
+        if (ambientTick == 0) {
+            baseTime
+        } else {
+            DateFormat.format(timeFormat, System.currentTimeMillis()).toString()
+        }
+    }
+    val scheme = MaterialTheme.colorScheme
+    val timeStyle = TimeTextDefaults.timeTextStyle(color = scheme.onSurfaceVariant)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scheme.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        TimeText {
+            timeTextCurvedText(
+                time = displayedTime,
+                style = timeStyle,
+            )
+        }
+        Text(
+            text = stringResource(R.string.ambient_no_reading),
+            color = scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.numeralExtraSmall,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun rememberCardinalDirections(): CardinalDirections {
+    val north = stringResource(R.string.cardinal_north)
+    val south = stringResource(R.string.cardinal_south)
+    val east = stringResource(R.string.cardinal_east)
+    val west = stringResource(R.string.cardinal_west)
+    return remember(north, south, east, west) {
+        CardinalDirections(north = north, south = south, east = east, west = west)
+    }
+}
+
+@Composable
 private fun TransformingLazyColumnItemScope.CoordinatesCard(
-    fix: Location,
+    fix: LocationSnapshot,
     format: CoordinateFormat,
     imperial: Boolean,
+    cardinals: CardinalDirections,
     modifier: Modifier = Modifier,
 ) {
     val accuracyUnit = stringResource(if (imperial) R.string.unit_ft else R.string.unit_m)
     SensorCard(
         title = R.string.coordinates,
-        value = coordinateReading(fix, format),
+        value = coordinateReading(fix.latitude, fix.longitude, format, cardinals),
         modifier = modifier,
-        detail = if (fix.hasAccuracy()) {
+        detail = fix.accuracyMeters?.let { accuracy ->
             stringResource(
                 R.string.location_accuracy,
-                metersToUnits(fix.accuracy.toDouble(), imperial),
+                metersToUnits(accuracy.toDouble(), imperial),
                 accuracyUnit,
             )
-        } else {
-            null
         },
     )
 }
 
 @Composable
-private fun coordinateReading(fix: Location, format: CoordinateFormat): String {
-    val latitude = fix.latitude
-    val longitude = fix.longitude
-    val ns = stringResource(if (latitude < 0) R.string.cardinal_south else R.string.cardinal_north)
-    val ew = stringResource(if (longitude < 0) R.string.cardinal_west else R.string.cardinal_east)
+private fun coordinateReading(
+    latitude: Double,
+    longitude: Double,
+    format: CoordinateFormat,
+    cardinals: CardinalDirections,
+): String {
+    val ns = cardinals.latitudeHemisphere(latitude)
+    val ew = cardinals.longitudeHemisphere(longitude)
     return when (format) {
         CoordinateFormat.DD ->
             stringResource(R.string.coordinates_dd, abs(latitude), ns, abs(longitude), ew)
         CoordinateFormat.DMS -> stringResource(
             R.string.coordinate_pair,
-            dmsReading(latitude, if (latitude < 0) R.string.cardinal_south else R.string.cardinal_north),
-            dmsReading(longitude, if (longitude < 0) R.string.cardinal_west else R.string.cardinal_east),
+            dmsReading(latitude, ns),
+            dmsReading(longitude, ew),
         )
         CoordinateFormat.UTM -> {
             val utm = remember(latitude, longitude) { toUtm(latitude, longitude) }
@@ -311,9 +414,11 @@ private fun coordinateReading(fix: Location, format: CoordinateFormat): String {
                 stringResource(
                     R.string.coordinates_utm,
                     utm.zone,
-                    stringResource(if (utm.north) R.string.cardinal_north else R.string.cardinal_south),
+                    cardinals.utmBand(utm.north),
                     utm.easting,
+                    cardinals.east,
                     utm.northing,
+                    cardinals.north,
                 )
             }
         }
@@ -321,85 +426,135 @@ private fun coordinateReading(fix: Location, format: CoordinateFormat): String {
 }
 
 @Composable
-private fun dmsReading(value: Double, @StringRes hemisphere: Int): String {
+private fun dmsReading(value: Double, hemisphere: String): String {
     val dms = toDms(value)
-    return stringResource(
-        R.string.coordinate_dms, dms.degrees, dms.minutes, dms.seconds, stringResource(hemisphere),
-    )
+    return stringResource(R.string.coordinate_dms, dms.degrees, dms.minutes, dms.seconds, hemisphere)
 }
 
 @Composable
-internal fun BearingScreen(currentTarget: Int?, onSet: (Int?) -> Unit) {
-    var entry by rememberSaveable { mutableStateOf(currentTarget?.toString().orEmpty()) }
-    val value = parseBearing(entry)
-    WatchList {
-        item { Header(R.string.bearing_lock) }
-        item {
+internal fun BearingScreen(
+    initialBearing: Int,
+    hasLockedTarget: Boolean,
+    onSet: (Int?) -> Unit,
+) {
+    val resources = LocalResources.current
+    val pickerState = rememberPickerState(
+        initialNumberOfOptions = 360,
+        initiallySelectedIndex = initialBearing.mod(360),
+        shouldRepeatOptions = true,
+    )
+    val scheme = MaterialTheme.colorScheme
+    ScreenScaffold(timeText = {}) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 14.dp, bottom = 10.dp, start = 16.dp, end = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
-                text = stringResource(R.string.bearing_prompt),
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = stringResource(R.string.bearing_lock),
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-        item {
-            val fieldLabel = stringResource(R.string.bearing_field)
-            val placeholder = stringResource(R.string.bearing_placeholder)
-            val scheme = MaterialTheme.colorScheme
-            BasicTextField(
-                value = entry,
-                onValueChange = { next ->
-                    entry = next.filter { it.isDigit() }.take(3)
+            Picker(
+                state = pickerState,
+                contentDescription = {
+                    val degrees = pickerState.selectedOptionIndex
+                    resources.getQuantityString(R.plurals.bearing_accessibility, degrees, degrees)
                 },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(scheme.surfaceContainer, CircleShape)
-                    .semantics { contentDescription = fieldLabel }
-                    .heightIn(min = 48.dp)
-                    .padding(vertical = 8.dp, horizontal = 20.dp),
-                textStyle = MaterialTheme.typography.numeralExtraSmall.copy(
-                    color = scheme.onSurface,
-                    textAlign = TextAlign.Center,
-                ),
-                singleLine = true,
-                cursorBrush = SolidColor(scheme.primary),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { value?.let(onSet) }),
-                decorationBox = { innerField ->
-                    Box(contentAlignment = Alignment.Center) {
-                        if (entry.isEmpty()) {
-                            Text(
-                                text = placeholder,
-                                color = scheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.numeralExtraSmall,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        innerField()
-                    }
-                },
-            )
-        }
-        if (entry.isNotEmpty() && value == null) {
-            item {
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalSpacing = 2.dp,
+            ) { optionIndex ->
                 Text(
-                    text = stringResource(R.string.bearing_invalid),
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = stringResource(R.string.degrees, optionIndex),
+                    style = MaterialTheme.typography.numeralSmall,
+                    color = if (optionIndex == selectedOptionIndex) {
+                        scheme.primary
+                    } else {
+                        scheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
                 )
             }
-        }
-        item { WatchAction(R.string.lock_bearing, { value?.let(onSet) }, enabled = value != null) }
-        if (currentTarget != null) {
-            item { WatchAction(R.string.clear_bearing, { onSet(null) }) }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasLockedTarget) {
+                    FilledTonalIconButton(
+                        onClick = { onSet(null) },
+                        modifier = Modifier.size(IconButtonDefaults.SmallButtonSize),
+                    ) {
+                        Icon(
+                            imageVector = CloseVector,
+                            contentDescription = stringResource(R.string.clear_bearing),
+                        )
+                    }
+                }
+                FilledIconButton(
+                    onClick = { onSet(pickerState.selectedOptionIndex) },
+                    modifier = Modifier.size(IconButtonDefaults.SmallButtonSize),
+                ) {
+                    Icon(
+                        imageVector = CheckVector,
+                        contentDescription = stringResource(R.string.lock_bearing),
+                    )
+                }
+            }
         }
     }
+}
+
+private val CheckVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Check",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(9f, 16.17f)
+            lineTo(4.83f, 12f)
+            lineTo(3.41f, 13.41f)
+            lineTo(9f, 19f)
+            lineTo(21f, 7f)
+            lineTo(19.59f, 5.59f)
+            close()
+        }
+    }.build()
+}
+
+private val CloseVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Close",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(19f, 6.41f)
+            lineTo(17.59f, 5f)
+            lineTo(12f, 10.59f)
+            lineTo(6.41f, 5f)
+            lineTo(5f, 6.41f)
+            lineTo(10.59f, 12f)
+            lineTo(5f, 17.59f)
+            lineTo(6.41f, 19f)
+            lineTo(12f, 13.41f)
+            lineTo(17.59f, 19f)
+            lineTo(19f, 17.59f)
+            lineTo(13.41f, 12f)
+            close()
+        }
+    }.build()
 }
 
 @Composable
@@ -427,7 +582,9 @@ internal fun CalibrationScreen(available: Boolean, accuracy: Int?, fieldStrength
             item {
                 Text(
                     text = stringResource(R.string.calibration_instructions),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall,
@@ -555,7 +712,12 @@ internal fun <T> ChoiceScreen(
                     onSelect = { onSelect(option) },
                     label = { Text(label(option)) },
                     secondaryLabel = detail?.let { { Text(it(option)) } },
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, spec)
+                        .minimumVerticalContentPadding(
+                            ButtonDefaults.minimumVerticalListContentPadding,
+                        ),
                     transformation = SurfaceTransformation(spec),
                 )
             }
@@ -636,7 +798,10 @@ private fun TransformingLazyColumnItemScope.WatchSwitch(
         onCheckedChange = onCheckedChange,
         label = { Text(stringResource(label)) },
         secondaryLabel = detail?.let { { Text(it) } },
-        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+        modifier = Modifier
+            .fillMaxWidth()
+            .transformedHeight(this, spec)
+            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
         transformation = SurfaceTransformation(spec),
     )
 }
@@ -660,12 +825,110 @@ private fun TransformingLazyColumnItemScope.SensorCard(
         subtitle = detail?.let { { Text(it) } },
         modifier = modifier
             .fillMaxWidth()
-            .transformedHeight(this, spec),
+            .transformedHeight(this, spec)
+            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
         transformation = SurfaceTransformation(spec),
     ) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodyLarge,
         )
+    }
+}
+
+@WearPreviewDevices
+@WearPreviewFontScales
+@Composable
+private fun CompassScreenPreview() {
+    CompassPlusTheme {
+        CompassScreen(
+            state = CompassUiState(
+                preferences = CompassPreferences(),
+                headingProvider = { 42f },
+                trueNorth = true,
+                compassAvailable = true,
+                accuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH,
+                pressure = 1013.25f,
+                barometerAvailable = true,
+                locationStatus = LocationStatus.AVAILABLE,
+                fix = LocationSnapshot(
+                    latitude = 37.4220,
+                    longitude = -122.0841,
+                    timeMillis = 0L,
+                    elapsedRealtimeNanos = 0L,
+                    accuracyMeters = 5f,
+                    mslAltitudeMeters = 43.3,
+                ),
+                gpsAltitudeMeters = 43.3,
+                target = 90,
+                locationSettingsRequired = false,
+            ),
+        )
+    }
+}
+
+@WearPreviewDevices
+@WearPreviewFontScales
+@Composable
+private fun BearingScreenPreview() {
+    CompassPlusTheme {
+        BearingScreen(
+            initialBearing = 128,
+            hasLockedTarget = true,
+            onSet = {},
+        )
+    }
+}
+
+@WearPreviewDevices
+@WearPreviewFontScales
+@Composable
+private fun CalibrationScreenPreview() {
+    CompassPlusTheme {
+        CalibrationScreen(
+            available = true,
+            accuracy = SensorManager.SENSOR_STATUS_ACCURACY_LOW,
+            fieldStrength = 48.2f,
+        )
+    }
+}
+
+@WearPreviewDevices
+@WearPreviewFontScales
+@Composable
+private fun SettingsScreenPreview() {
+    CompassPlusTheme {
+        SettingsScreen(
+            preferences = CompassPreferences(),
+            locationGranted = true,
+            locationSettingsRequired = false,
+            onLocationPermission = {},
+            onChange = {},
+            onPressureUnit = {},
+            onCoordinateFormat = {},
+        )
+    }
+}
+
+@WearPreviewDevices
+@WearPreviewFontScales
+@Composable
+private fun ChoiceScreenPreview() {
+    CompassPlusTheme {
+        ChoiceScreen(
+            title = R.string.pressure_unit,
+            options = PressureUnit.entries,
+            selected = PressureUnit.INHG,
+            label = { stringResource(it.label) },
+            onSelect = {},
+        )
+    }
+}
+
+@WearPreviewDevices
+@Composable
+private fun CompassAmbientScreenPreview() {
+    CompassPlusTheme {
+        CompassAmbientScreen(ambientModeManager = null)
     }
 }

@@ -1,0 +1,219 @@
+package com.zainb.compassplus.presentation
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.LocalAmbientModeManager
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.navigation3.rememberSwipeDismissableSceneStrategy
+import com.zainb.compassplus.R
+import com.zainb.compassplus.data.CompassPreferences
+import com.zainb.compassplus.data.CoordinateFormat
+import com.zainb.compassplus.data.PressureUnit
+import com.zainb.compassplus.location.ForegroundLocation
+import com.zainb.compassplus.location.LocationStatus
+import com.zainb.compassplus.math.defaultBearingSelection
+import com.zainb.compassplus.math.normalizeBearing
+import com.zainb.compassplus.sensors.CompassSensors
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+@Serializable private data object CompassRoute : NavKey
+@Serializable private data object SettingsRoute : NavKey
+@Serializable private data object CalibrationRoute : NavKey
+@Serializable private data class BearingRoute(val initialBearing: Int) : NavKey
+@Serializable private data object PressureUnitRoute : NavKey
+@Serializable private data object CoordinateFormatRoute : NavKey
+
+@Composable
+internal fun CompassApp(
+    sensors: CompassSensors,
+    location: ForegroundLocation,
+    preferences: CompassPreferences,
+    locationGranted: Boolean,
+    locationSettingsRequired: Boolean,
+    showLocationRationale: Boolean,
+    onDismissLocationRationale: () -> Unit,
+    onConfirmLocationRationale: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onPreferencesChange: (CompassPreferences) -> Unit,
+) {
+    val ambientModeManager = LocalAmbientModeManager.current
+    val isAmbient = ambientModeManager?.currentAmbientMode is AmbientMode.Ambient
+
+    val backStack = rememberNavBackStack(CompassRoute)
+    val route = backStack.last()
+    val showCompass = route == CompassRoute
+    val calibrating = route == CalibrationRoute
+    val readCompass = (showCompass || calibrating) && !isAmbient
+    val readPressure = showCompass && preferences.showBarometer && !isAmbient
+    val readLocation = showCompass && preferences.usesLocationWhenGranted && locationGranted && !isAmbient
+    val highAccuracyLocation = preferences.needsContinuousLocation
+    val compassListState = rememberTransformingLazyColumnState()
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var target by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    LifecycleResumeEffect(readCompass, readPressure, calibrating, lifecycleOwner = lifecycleOwner) {
+        if (readCompass) sensors.start(readPressure = readPressure, calibrating = calibrating)
+        onPauseOrDispose { sensors.stop() }
+    }
+    LifecycleResumeEffect(readLocation, highAccuracyLocation, lifecycleOwner = lifecycleOwner) {
+        if (readLocation) location.start(highAccuracy = highAccuracyLocation)
+        onPauseOrDispose { location.stop() }
+    }
+
+    if (isAmbient) {
+        AppScaffold(timeText = {}) {
+            CompassAmbientScreen(ambientModeManager = ambientModeManager)
+        }
+        return
+    }
+
+    AppScaffold(timeText = {}) {
+        NavDisplay(
+            backStack = backStack,
+            sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
+            entryProvider = entryProvider {
+                entry<CompassRoute> {
+                    val fix = location.fix
+                    val gpsAltitudeMeters = location.altitudeMeters
+                    val declination = remember(fix, gpsAltitudeMeters, preferences.magneticNorth) {
+                        if (preferences.magneticNorth) null else fix?.declination(gpsAltitudeMeters)
+                    }
+                    val headingProvider = remember(sensors, declination) {
+                        {
+                            sensors.heading?.let {
+                                normalizeBearing(it + (declination ?: 0f))
+                            }
+                        }
+                    }
+                    val state = CompassUiState(
+                        preferences = preferences,
+                        headingProvider = headingProvider,
+                        trueNorth = declination != null,
+                        compassAvailable = sensors.compassAvailable,
+                        accuracy = sensors.accuracy,
+                        pressure = sensors.pressure,
+                        barometerAvailable = sensors.barometerAvailable,
+                        locationStatus = if (locationGranted) {
+                            location.status
+                        } else {
+                            LocationStatus.PERMISSION_REQUIRED
+                        },
+                        fix = fix,
+                        gpsAltitudeMeters = gpsAltitudeMeters,
+                        target = target,
+                        locationSettingsRequired = locationSettingsRequired,
+                    )
+                    val actions = remember(
+                        headingProvider,
+                        target,
+                        onRequestLocationPermission,
+                        onOpenLocationSettings,
+                    ) {
+                        CompassActions(
+                            onLocationPermission = onRequestLocationPermission,
+                            onLocationSettings = onOpenLocationSettings,
+                            onBearing = {
+                                val initial = defaultBearingSelection(target, headingProvider())
+                                backStack.add(BearingRoute(initial))
+                            },
+                            onCalibrate = { backStack.add(CalibrationRoute) },
+                            onSettings = { backStack.add(SettingsRoute) },
+                        )
+                    }
+                    CompassScreen(
+                        state = state,
+                        listState = compassListState,
+                        actions = actions,
+                    )
+                }
+                entry<BearingRoute> { key ->
+                    BearingScreen(
+                        initialBearing = key.initialBearing,
+                        hasLockedTarget = target != null,
+                    ) { selected ->
+                        target = selected
+                        backStack.removeLastOrNull()
+                        scope.launch { compassListState.scrollToItem(0) }
+                    }
+                }
+                entry<CalibrationRoute> {
+                    CalibrationScreen(
+                        available = sensors.compassAvailable,
+                        accuracy = sensors.accuracy,
+                        fieldStrength = sensors.fieldStrength,
+                    )
+                }
+                entry<SettingsRoute> {
+                    SettingsScreen(
+                        preferences = preferences,
+                        locationGranted = locationGranted,
+                        locationSettingsRequired = locationSettingsRequired,
+                        onLocationPermission = onRequestLocationPermission,
+                        onChange = {
+                            if (it.magneticNorth != preferences.magneticNorth) target = null
+                            onPreferencesChange(it)
+                        },
+                        onPressureUnit = { backStack.add(PressureUnitRoute) },
+                        onCoordinateFormat = { backStack.add(CoordinateFormatRoute) },
+                    )
+                }
+                entry<PressureUnitRoute> {
+                    ChoiceScreen(
+                        title = R.string.pressure_unit,
+                        options = PressureUnit.entries,
+                        selected = preferences.pressureUnit,
+                        label = { stringResource(it.label) },
+                    ) {
+                        onPreferencesChange(preferences.copy(pressureUnit = it))
+                        backStack.removeLastOrNull()
+                    }
+                }
+                entry<CoordinateFormatRoute> {
+                    ChoiceScreen(
+                        title = R.string.coordinate_format,
+                        options = CoordinateFormat.entries,
+                        selected = preferences.coordinateFormat,
+                        label = { stringResource(it.nameLabel) },
+                        detail = { stringResource(it.label) },
+                    ) {
+                        onPreferencesChange(preferences.copy(coordinateFormat = it))
+                        backStack.removeLastOrNull()
+                    }
+                }
+            },
+        )
+    }
+
+    AlertDialog(
+        visible = showLocationRationale,
+        onDismissRequest = onDismissLocationRationale,
+        title = { Text(stringResource(R.string.location_permission_title)) },
+        text = { Text(stringResource(R.string.location_rationale)) },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(onClick = onConfirmLocationRationale)
+        },
+        dismissButton = {
+            AlertDialogDefaults.DismissButton(onClick = onDismissLocationRationale)
+        },
+    )
+}

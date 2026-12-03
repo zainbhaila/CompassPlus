@@ -8,6 +8,7 @@
     <string name="true_north_uses_location">Off uses GPS true north</string>
     <string name="compass_unavailable">Compass unavailable</string>
     <string name="no_reading">—</string>
+    <string name="ambient_no_reading">--</string>
     <string name="degrees">%1$d°</string>
     <string name="heading_accessibility">Heading %1$d degrees</string>
     <string name="target_bearing">Target %1$d°</string>
@@ -19,10 +20,10 @@
     <string name="cardinal_east">E</string>
     <string name="cardinal_south">S</string>
     <string name="cardinal_west">W</string>
-    <string name="bearing_prompt">Enter 0° to 360°</string>
-    <string name="bearing_placeholder">0–360</string>
-    <string name="bearing_field">Bearing in degrees</string>
-    <string name="bearing_invalid">Enter a whole number from 0 to 360</string>
+    <plurals name="bearing_accessibility">
+        <item quantity="one">Bearing %1$d degree</item>
+        <item quantity="other">Bearing %1$d degrees</item>
+    </plurals>
     <string name="lock_bearing">Lock bearing</string>
     <string name="clear_bearing">Clear lock</string>
     <string name="sensor_accuracy">Compass accuracy</string>
@@ -32,7 +33,6 @@
     <string name="accuracy_unreliable">Needs calibration</string>
     <string name="waiting_sensor">Waiting for sensor</string>
     <string name="calibration_instructions">Tilt and move your wrist in a smooth figure-eight away from magnets or metal until accuracy reaches Medium or High.</string>
-    <string name="magnetic_field">Magnetic field</string>
     <string name="field_value">%1$.1f µT</string>
     <string name="show_barometer">Show barometer &amp; altitude</string>
     <string name="show_coordinates">Show coordinates</string>
@@ -47,7 +47,6 @@
     <string name="unit_hpa">hPa</string>
     <string name="unit_mmhg">mmHg</string>
     <string name="unit_psi">psi</string>
-    <string name="value_whole">%1$d</string>
     <string name="value_one_decimal">%1$.1f</string>
     <string name="value_two_decimals">%1$.2f</string>
     <string name="measurement">%1$s %2$s</string>
@@ -71,7 +70,7 @@
     <string name="coordinates_dd">%1$.5f° %2$s\n%3$.5f° %4$s</string>
     <string name="coordinate_pair">%1$s\n%2$s</string>
     <string name="coordinate_dms">%1$d° %2$02d′ %3$02d″ %4$s</string>
-    <string name="coordinates_utm">Zone %1$d%2$s\n%3$d m E · %4$d m N</string>
+    <string name="coordinates_utm">Zone %1$d%2$s\n%3$d m %4$s · %5$d m %6$s</string>
     <string name="utm_unavailable">UTM unavailable at polar latitudes</string>
     <string name="location_accuracy">±%1$d %2$s accuracy</string>
     <string name="allow_location">Allow location</string>

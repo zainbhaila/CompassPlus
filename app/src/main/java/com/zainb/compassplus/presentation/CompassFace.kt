@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -30,6 +29,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.ArcPaddingValues
 import androidx.wear.compose.foundation.CurvedDirection
 import androidx.wear.compose.foundation.CurvedLayout
 import androidx.wear.compose.foundation.CurvedModifier
@@ -39,7 +39,9 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.curvedText
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
+import androidx.wear.compose.ui.tooling.preview.WearPreviewFontScales
 import com.zainb.compassplus.R
+import com.zainb.compassplus.math.shortestTurn
 import com.zainb.compassplus.presentation.theme.CompassColors
 import com.zainb.compassplus.presentation.theme.CompassPlusTheme
 import kotlin.math.abs
@@ -62,9 +64,10 @@ internal fun CompassFace(
     val hasBorderItems =
         showTime || coordinates != null || pressure != null || altitude != null
     val dialInset = if (hasBorderItems) 17.dp else 5.dp
+    val scheme = MaterialTheme.colorScheme
 
     Box(
-        modifier = modifier.background(Color.Black),
+        modifier = modifier.background(scheme.background),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -91,7 +94,7 @@ internal fun CompassFace(
         if (showTime) {
             val timeText =
                 TimeTextDefaults.rememberTimeSource(TimeTextDefaults.timeFormat()).currentTime()
-            val timeStyle = TimeTextDefaults.timeTextStyle(color = Color.White)
+            val timeStyle = TimeTextDefaults.timeTextStyle(color = scheme.onBackground)
             CurvedLayout(
                 modifier = Modifier.fillMaxSize(),
                 anchor = 90f,
@@ -99,9 +102,9 @@ internal fun CompassFace(
             ) {
                 curvedText(
                     text = timeText,
-                    modifier = CurvedModifier.padding(2.dp),
+                    modifier = CurvedModifier.padding(ArcPaddingValues(radial = 2.dp)),
                     style = timeStyle,
-                    maxSweepAngle = 44f,
+                    maxSweepAngle = 38f,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -112,31 +115,31 @@ internal fun CompassFace(
                 text = coordinates.first,
                 anchor = 228f,
                 direction = CurvedDirection.Angular.Clockwise,
-                maxSweepAngle = 48f,
+                maxSweepAngle = 76f,
             )
             BorderComplication(
                 text = coordinates.second,
                 anchor = 312f,
                 direction = CurvedDirection.Angular.Clockwise,
-                maxSweepAngle = 46f,
+                maxSweepAngle = 76f,
             )
         }
 
         if (pressure != null) {
             BorderComplication(
                 text = pressure,
-                anchor = 144f,
+                anchor = 150f,
                 direction = CurvedDirection.Angular.CounterClockwise,
-                maxSweepAngle = 48f,
+                maxSweepAngle = 76f,
             )
         }
 
         if (altitude != null) {
             BorderComplication(
                 text = altitude,
-                anchor = 38f,
+                anchor = 30f,
                 direction = CurvedDirection.Angular.CounterClockwise,
-                maxSweepAngle = 40f,
+                maxSweepAngle = 76f,
             )
         }
     }
@@ -186,13 +189,14 @@ private fun CompassCenterReadout(
         else -> readout
     }
 
+    val scheme = MaterialTheme.colorScheme
     Text(
         text = readout,
         modifier = Modifier.semantics { contentDescription = accessibilityLabel },
         color = if (target != null && degreesValue != null) {
-            MaterialTheme.colorScheme.primary
+            scheme.primary
         } else {
-            Color.White
+            scheme.onBackground
         },
         style = MaterialTheme.typography.numeralExtraSmall,
         textAlign = TextAlign.Center,
@@ -216,7 +220,7 @@ private fun BorderComplication(
     ) {
         curvedText(
             text = text,
-            modifier = CurvedModifier.padding(2.dp),
+            modifier = CurvedModifier.padding(ArcPaddingValues(radial = 2.dp)),
             style = style,
             color = color,
             maxSweepAngle = maxSweepAngle,
@@ -236,15 +240,15 @@ private fun CompassDial(
     val currentTarget = rememberUpdatedState(target)
     val currentCanCompare = rememberUpdatedState(canCompare)
     val measurer = rememberTextMeasurer(cacheSize = 16)
+    val scheme = MaterialTheme.colorScheme
     val scaleStyle = MaterialTheme.typography.labelSmall.copy(
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = scheme.onSurfaceVariant,
     )
     val cardinalStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
     val north = stringResource(R.string.cardinal_north)
     val east = stringResource(R.string.cardinal_east)
     val south = stringResource(R.string.cardinal_south)
     val west = stringResource(R.string.cardinal_west)
-    val scheme = MaterialTheme.colorScheme
 
     Spacer(
         modifier = modifier.drawWithCache {
@@ -255,7 +259,7 @@ private fun CompassDial(
                 val color = when (index) {
                     0 -> CompassColors.North
                     2 -> CompassColors.South
-                    else -> Color.White
+                    else -> scheme.onBackground
                 }
                 measurer.measure(text, style = cardinalStyle.copy(color = color))
             }
@@ -303,7 +307,7 @@ private fun CompassDial(
                 val rotation = -(heading ?: 0f)
                 val ringRadius = radius * 0.97f
 
-                drawCircle(Color.Black, ringRadius)
+                drawCircle(scheme.background, ringRadius)
                 drawCircle(scheme.outlineVariant, ringRadius, style = Stroke(1.dp.toPx()))
 
                 for (angle in 0 until 360 step 5) {
@@ -318,7 +322,7 @@ private fun CompassDial(
                     val tickColor = when {
                         angle == 0 -> CompassColors.North
                         angle == 180 -> CompassColors.South
-                        major -> Color.White
+                        major -> scheme.onBackground
                         medium -> scheme.onSurfaceVariant
                         else -> scheme.outlineVariant
                     }
@@ -384,6 +388,7 @@ private fun CompassDial(
 }
 
 @WearPreviewDevices
+@WearPreviewFontScales
 @Composable
 private fun CompassFacePreview() {
     CompassPlusTheme {
@@ -394,7 +399,7 @@ private fun CompassFacePreview() {
             compassAvailable = true,
             modifier = Modifier.fillMaxSize(),
             showTime = true,
-            coordinates = Pair("37.4220°N", "122.0841°W"),
+            coordinates = Pair("37.422°N", "122.084°W"),
             pressure = "29.92 inHg",
             altitude = "142 ft",
         )

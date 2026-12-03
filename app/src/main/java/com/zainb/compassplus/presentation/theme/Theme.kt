@@ -19,7 +19,7 @@ private val CompassPlusColorScheme = ColorScheme(
 
 @Composable
 fun CompassPlusTheme(
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     MaterialTheme(
         colorScheme = CompassPlusColorScheme,
