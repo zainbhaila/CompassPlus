@@ -6,7 +6,7 @@ Compass+ is a standalone Wear OS compass app built with Jetpack Compose Material
 
 - **Compass Dial**: Shows the current heading in degrees and optional curved border complications (time, coordinates, pressure, and altitude).
 - **Scrolling & Watch Crown**: Swipe vertically or rotate the watch crown to snap between the full-screen dial, the action buttons (**Bearing lock**, **Calibrate**, **Settings**), and the sensor cards (**Barometer**, **Altimeter**, **Coordinates**). Swipe from the left edge to navigate back.
-- **Bearing Lock**: Opens a rotary-scrollable `0°–359°` picker defaulting to your current heading. Tap the check button to lock the target bearing—displaying a turn arc and shortest-turn offset on the dial—or tap the clear (`✕`) button to remove an active lock.
+- **Bearing Lock**: Opens a rotary-scrollable `0°–359°` picker defaulting to your current heading, with the option to tap the selected bearing or edit button (`✎`) to enter `0°–360°` via keyboard. Tap the check button to lock the target bearing—displaying a turn arc and shortest-turn offset on the dial—or tap the clear (`✕`) button to remove an active lock.
 - **Calibrate**: Displays live compass sensor accuracy and magnetic field strength (`µT`) with figure-eight calibration guidance.
 
 ## Settings
