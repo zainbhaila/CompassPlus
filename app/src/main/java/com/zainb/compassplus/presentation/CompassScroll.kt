@@ -264,7 +264,12 @@ private class CompassSectionRotarySnapLayoutInfoProvider(
     override val averageItemSize: Float
         get() {
             val metrics = metrics()
-            return metrics.sectionStride(metrics.currentSection)
+            val forward = when {
+                state.lastScrolledForward -> true
+                state.lastScrolledBackward -> false
+                else -> null
+            }
+            return metrics.sectionStride(metrics.currentSection, forward)
         }
 }
 
@@ -322,16 +327,41 @@ private class CompassSnapMetrics(
 
     fun sectionDistance(section: Int): Float = sectionDistances.getOrElse(section) { 0f }
 
-    /** Scroll distance the rotary handler should treat as one section step. */
-    fun sectionStride(section: Int): Float {
-        if (viewportHeight <= 0f) return defaultActionHeightPx * 3f
-        return if (section <= 1) {
-            // Distance between the full-screen dial and the 3-button actions section.
-            viewportHeight * 0.5f + defaultActionHeightPx * 1.5f + defaultSpacingPx * 2f
+    /**
+     * Distance between the centre of [section] and the neighbour it is moving towards.
+     *
+     * `RotarySnapHandler` multiplies this by the number of sections it wants to cross, so a stride
+     * taken from the wrong neighbour badly misses: the dial sits half a viewport from the buttons,
+     * while the cards below are only one card apart. [sectionDistances] already holds the exact
+     * gap between every pair of section centres, so measure the stride rather than estimate it.
+     *
+     * When the direction is not yet known, prefer the nearer neighbour. Stopping short is corrected
+     * on the following frame, whereas overshooting carries the list past the target and back.
+     */
+    fun sectionStride(section: Int, forward: Boolean?): Float {
+        val distances = sectionDistances
+        if (section !in distances.indices) return fallbackStride
+        val forwardStride = (section + 1)
+            .takeIf { it <= distances.lastIndex }
+            ?.let { distances[it] - distances[section] }
+        val backwardStride = (section - 1)
+            .takeIf { it >= 0 }
+            ?.let { distances[section] - distances[it] }
+        val stride = when (forward) {
+            true -> forwardStride ?: backwardStride
+            false -> backwardStride ?: forwardStride
+            null -> listOfNotNull(forwardStride, backwardStride).minOrNull()
+        }
+        return stride?.takeIf { it > 1f } ?: fallbackStride
+    }
+
+    /** Used only before anything has been measured, or at a list too short to have neighbours. */
+    private val fallbackStride: Float
+        get() = if (viewportHeight <= 0f) {
+            defaultActionHeightPx * 3f
         } else {
             fallbackItemHeight + defaultSpacingPx
         }
-    }
 
     /** Scroll distance that centres [targetItemIndex], clamped so it cannot overrun the ends. */
     fun clampedDistanceToItemCenter(targetItemIndex: Int): Float {

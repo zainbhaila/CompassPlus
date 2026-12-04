@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!--
+      Only the user's display preferences travel between devices. "compass_device" is left out
+      deliberately: it records whether the location permission has already been requested on this
+      device, and restoring it elsewhere would send the permission button to system settings
+      before the user had ever been prompted.
+    -->
+    <cloud-backup>
+        <include domain="sharedpref" path="compass.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="compass.xml" />
+    </device-transfer>
+</data-extraction-rules>
