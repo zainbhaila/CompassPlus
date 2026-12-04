@@ -32,14 +32,20 @@ private const val FIRST_CARD_ITEM_INDEX = 4
 private const val POSITIONAL_SNAP_FRACTION = 0.25f
 private const val LARGE_ITEM_PADDING_FRACTION = 0.23f
 
-/** Crown travel needed to step one section, as a fraction of [CompassSnapMetrics.sectionStride]. */
-private const val ROTARY_STEP_FRACTION = 0.55f
+/**
+ * Crown travel needed to step one section, as a fraction of [CompassSnapMetrics.sectionStride].
+ *
+ * At `1f` the crown moves roughly as far as the content it advances past, which is the ratio a
+ * non-snapping list would give. Lower values make each section cheaper to reach and the list feel
+ * quicker; this is the knob to turn if the crown feels too fast or too slow.
+ */
+private const val ROTARY_STEP_FRACTION = 1f
 
 /** Rotary events further apart than this start a new gesture rather than continuing the last. */
 private const val ROTARY_GESTURE_GAP_MS = 120L
 
 /** Caps how far a single rotary event can jump, so a fast flick still animates through sections. */
-private const val MAX_SECTIONS_PER_ROTARY_EVENT = 2
+private const val MAX_SECTIONS_PER_ROTARY_EVENT = 1
 
 /** Duration of the short correction pass that settles any residual after the main animation. */
 private const val SNAP_SETTLE_DURATION_MS = 110
