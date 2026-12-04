@@ -7,16 +7,23 @@ import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnLayoutInfo
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.rotary.RotaryScrollableBehavior
-import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
-import androidx.wear.compose.foundation.rotary.RotarySnapLayoutInfoProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private const val DIAL_ITEM_INDEX = 0
@@ -24,6 +31,18 @@ private const val ACTIONS_CENTER_ITEM_INDEX = 2
 private const val FIRST_CARD_ITEM_INDEX = 4
 private const val POSITIONAL_SNAP_FRACTION = 0.25f
 private const val LARGE_ITEM_PADDING_FRACTION = 0.23f
+
+/** Crown travel needed to step one section, as a fraction of [CompassSnapMetrics.sectionStride]. */
+private const val ROTARY_STEP_FRACTION = 0.55f
+
+/** Rotary events further apart than this start a new gesture rather than continuing the last. */
+private const val ROTARY_GESTURE_GAP_MS = 120L
+
+/** Caps how far a single rotary event can jump, so a fast flick still animates through sections. */
+private const val MAX_SECTIONS_PER_ROTARY_EVENT = 2
+
+/** Duration of the short correction pass that settles any residual after the main animation. */
+private const val SNAP_SETTLE_DURATION_MS = 110
 
 /**
  * Returns the item indices in [CompassScreen]'s list that act as snap stops:
@@ -134,18 +153,15 @@ internal fun rememberCompassRotarySnapBehavior(
     val density = LocalDensity.current
     val defaultActionHeightPx = with(density) { 52.dp.toPx() }
     val defaultSpacingPx = with(density) { 6.dp.toPx() }
-    val provider = remember(state, defaultActionHeightPx, defaultSpacingPx) {
-        CompassSectionRotarySnapLayoutInfoProvider(
+    val haptics = LocalHapticFeedback.current
+    return remember(state, haptics, defaultActionHeightPx, defaultSpacingPx) {
+        CompassSectionRotaryBehavior(
             state = state,
             defaultActionHeightPx = defaultActionHeightPx,
             defaultSpacingPx = defaultSpacingPx,
+            haptics = haptics,
         )
     }
-    return RotaryScrollableDefaults.snapBehavior(
-        scrollableState = state,
-        layoutInfoProvider = provider,
-        snapSensitivity = RotaryScrollableDefaults.LowSnapSensitivity,
-    )
 }
 
 private class CompassSectionSnapFlingBehavior(
@@ -237,40 +253,123 @@ private class CompassSectionSnapFlingBehavior(
     }
 }
 
-private class CompassSectionRotarySnapLayoutInfoProvider(
+/**
+ * Steps the list one snap section per unit of crown travel.
+ *
+ * This deliberately does not go through [androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults.snapBehavior]
+ * and [androidx.wear.compose.foundation.rotary.RotarySnapLayoutInfoProvider]. That contract exposes
+ * a single `averageItemSize`, which the library uses for two different things: how far to scroll per
+ * item, and how much crown rotation one item costs. Those can share a value only when items are of
+ * similar height. Here the dial is a whole viewport tall while the items under it are a fraction of
+ * that, so any single value is wrong for one of the two uses - either the dial never quite centres,
+ * or leaving it takes several times the crown travel every other section needs.
+ *
+ * Splitting them is what this class is for: crown cost comes from [CompassSnapMetrics.sectionStride],
+ * which is uniform across sections, while the scroll distance is measured per section by
+ * [CompassSnapMetrics.clampedDistanceToItemCenter].
+ */
+private class CompassSectionRotaryBehavior(
     private val state: TransformingLazyColumnState,
     private val defaultActionHeightPx: Float,
     private val defaultSpacingPx: Float,
-) : RotarySnapLayoutInfoProvider {
-    // Each property takes a single layout snapshot, so one rotary event measures one consistent
-    // layout instead of re-reading `layoutInfo` for every section.
-    private fun metrics(): CompassSnapMetrics =
-        state.compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
+    private val haptics: HapticFeedback,
+) : RotaryScrollableBehavior {
+    private var snapJob: Job = CompletableDeferred(Unit)
 
-    override val totalItemCount: Int
-        get() = compassSnapItemIndices(state.layoutInfo.totalItemsCount).size
+    /** Crown travel not yet spent on a section step. */
+    private var accumulatedDelta = 0f
+    private var previousEventTimeMillis = 0L
 
-    override val currentItemIndex: Int
-        get() = metrics().currentSection
+    /** Section the in-flight animation is heading for, so a fast turn counts steps from there. */
+    private var pendingSection = -1
 
-    override val currentItemOffset: Float
-        get() {
-            val metrics = metrics()
-            if (metrics.snapItemIndices.isEmpty()) return 0f
-            // RotarySnapHandler scrolls by `-currentItemOffset` to center the current section.
-            return -metrics.sectionDistance(metrics.currentSection)
+    override suspend fun CoroutineScope.performScroll(
+        timestampMillis: Long,
+        delta: Float,
+        inputDeviceId: Int,
+        orientation: Orientation,
+    ) {
+        // A new gesture spends no leftover travel from the last one. The running animation is
+        // deliberately left alone: cancelling it here would abandon the list between two sections
+        // with nothing to finish the job, since this event may not reach the step threshold.
+        if (timestampMillis - previousEventTimeMillis > ROTARY_GESTURE_GAP_MS) {
+            accumulatedDelta = 0f
+        }
+        previousEventTimeMillis = timestampMillis
+        accumulatedDelta += delta
+
+        val metrics = state.compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
+        val sectionCount = metrics.snapItemIndices.size
+        if (sectionCount <= 1) {
+            accumulatedDelta = 0f
+            return
         }
 
-    override val averageItemSize: Float
-        get() {
-            val metrics = metrics()
-            val forward = when {
-                state.lastScrolledForward -> true
-                state.lastScrolledBackward -> false
-                else -> null
-            }
-            return metrics.sectionStride(metrics.currentSection, forward)
+        val stepDistance = metrics.sectionStride * ROTARY_STEP_FRACTION
+        if (stepDistance <= 0f || abs(accumulatedDelta) < stepDistance) return
+
+        val steps = (accumulatedDelta / stepDistance).toInt()
+            .coerceIn(-MAX_SECTIONS_PER_ROTARY_EVENT, MAX_SECTIONS_PER_ROTARY_EVENT)
+        if (steps == 0) return
+        accumulatedDelta -= steps * stepDistance
+
+        // Count from the pending target while an animation is still running, otherwise a fast turn
+        // would keep re-measuring from wherever the list happens to be and lose steps.
+        val origin = pendingSection.takeIf { snapJob.isActive && it in 0 until sectionCount }
+            ?: metrics.currentSection
+        val target = (origin + steps).coerceIn(0, sectionCount - 1)
+        // Already at the end of the list. The platform behaviour is to stay silent here rather than
+        // tick against a wall, so there is nothing to do.
+        if (target == origin) return
+
+        pendingSection = target
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+        snapJob.cancel()
+        snapJob = launch {
+            state.animateToSection(target, defaultActionHeightPx, defaultSpacingPx)
         }
+    }
+}
+
+/**
+ * Scrolls so the section at [section] sits in the viewport centre.
+ *
+ * Two passes, matching [CompassSectionSnapFlingBehavior]: the distance to an item that has not been
+ * laid out yet can only be estimated, and scrolling towards it is what makes it measurable, so a
+ * short second pass settles whatever the first one left over.
+ */
+private suspend fun TransformingLazyColumnState.animateToSection(
+    section: Int,
+    defaultActionHeightPx: Float,
+    defaultSpacingPx: Float,
+) {
+    val itemIndex = compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
+        .snapItemIndices.getOrNull(section) ?: return
+
+    val distance = compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
+        .clampedDistanceToItemCenter(itemIndex)
+    if (abs(distance) > 1f) {
+        animateScrollBy(
+            value = distance,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = 0.5f,
+            ),
+        )
+    }
+
+    val residual = compassSnapMetrics(defaultActionHeightPx, defaultSpacingPx)
+        .clampedDistanceToItemCenter(itemIndex)
+    if (abs(residual) > 1f) {
+        animateScrollBy(
+            value = residual,
+            animationSpec = tween(
+                durationMillis = SNAP_SETTLE_DURATION_MS,
+                easing = FastOutSlowInEasing,
+            ),
+        )
+    }
 }
 
 /**
@@ -328,40 +427,15 @@ private class CompassSnapMetrics(
     fun sectionDistance(section: Int): Float = sectionDistances.getOrElse(section) { 0f }
 
     /**
-     * Distance between the centre of [section] and the neighbour it is moving towards.
+     * Crown travel that counts as one section step, the same for every section.
      *
-     * `RotarySnapHandler` multiplies this by the number of sections it wants to cross, so a stride
-     * taken from the wrong neighbour badly misses: the dial sits half a viewport from the buttons,
-     * while the cards below are only one card apart. [sectionDistances] already holds the exact
-     * gap between every pair of section centres, so measure the stride rather than estimate it.
-     *
-     * When the direction is not yet known, prefer the nearer neighbour. Stopping short is corrected
-     * on the following frame, whereas overshooting carries the list past the target and back.
+     * Stepping off the dial should cost no more rotation than stepping between two cards, even
+     * though the dial is a whole viewport tall, so this is deliberately independent of how far the
+     * list actually has to scroll. It tracks the height of the items below the dial, which is the
+     * cadence the list mostly scrolls at.
      */
-    fun sectionStride(section: Int, forward: Boolean?): Float {
-        val distances = sectionDistances
-        if (section !in distances.indices) return fallbackStride
-        val forwardStride = (section + 1)
-            .takeIf { it <= distances.lastIndex }
-            ?.let { distances[it] - distances[section] }
-        val backwardStride = (section - 1)
-            .takeIf { it >= 0 }
-            ?.let { distances[section] - distances[it] }
-        val stride = when (forward) {
-            true -> forwardStride ?: backwardStride
-            false -> backwardStride ?: forwardStride
-            null -> listOfNotNull(forwardStride, backwardStride).minOrNull()
-        }
-        return stride?.takeIf { it > 1f } ?: fallbackStride
-    }
-
-    /** Used only before anything has been measured, or at a list too short to have neighbours. */
-    private val fallbackStride: Float
-        get() = if (viewportHeight <= 0f) {
-            defaultActionHeightPx * 3f
-        } else {
-            fallbackItemHeight + defaultSpacingPx
-        }
+    val sectionStride: Float
+        get() = fallbackItemHeight + defaultSpacingPx
 
     /** Scroll distance that centres [targetItemIndex], clamped so it cannot overrun the ends. */
     fun clampedDistanceToItemCenter(targetItemIndex: Int): Float {
