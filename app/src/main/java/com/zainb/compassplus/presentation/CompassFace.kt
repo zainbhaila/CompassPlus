@@ -102,7 +102,7 @@ internal fun CompassFace(
             ) {
                 curvedText(
                     text = timeText,
-                    modifier = CurvedModifier.padding(ArcPaddingValues(radial = 2.dp)),
+                    modifier = CurvedModifier.padding(ArcPaddingValues(radial = 0.dp)),
                     style = timeStyle,
                     maxSweepAngle = 38f,
                     overflow = TextOverflow.Ellipsis,
@@ -130,7 +130,7 @@ internal fun CompassFace(
                 text = pressure,
                 anchor = 150f,
                 direction = CurvedDirection.Angular.CounterClockwise,
-                maxSweepAngle = 76f,
+                maxSweepAngle = 90f,
             )
         }
 
@@ -399,9 +399,9 @@ private fun CompassFacePreview() {
             compassAvailable = true,
             modifier = Modifier.fillMaxSize(),
             showTime = true,
-            coordinates = Pair("37.422°N", "122.084°W"),
-            pressure = "29.92 inHg",
-            altitude = "142 ft",
+            coordinates = Pair("37.4122°N", "122.0184°W"),
+            pressure = "2900.93 mmHg",
+            altitude = "1402 ft",
         )
     }
 }
