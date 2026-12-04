@@ -32,7 +32,7 @@ internal data class CompassPreferences(
     val showDialReadings: Boolean = true,
     val imperial: Boolean = true,
     val magneticNorth: Boolean = true,
-    val pressureUnit: PressureUnit = PressureUnit.INHG,
+    val pressureUnit: PressureUnit = PressureUnit.HPA,
     val coordinateFormat: CoordinateFormat = CoordinateFormat.DD,
 ) {
     val needsLocationPrompt: Boolean get() = showCoordinates || !magneticNorth
