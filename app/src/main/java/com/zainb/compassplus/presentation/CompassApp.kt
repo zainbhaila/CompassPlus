@@ -110,7 +110,7 @@ internal fun CompassApp(
             backStack = backStack,
             sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
             entryProvider = entryProvider {
-                entry<CompassRoute> {
+                entry<CompassRoute>(metadata = WearNavTransitions) {
                     val fix = location.fix
                     val gpsAltitudeMeters = location.altitudeMeters
                     val declination = remember(fix, gpsAltitudeMeters, preferences.usesDeclination) {
@@ -172,7 +172,7 @@ internal fun CompassApp(
                         actions = actions,
                     )
                 }
-                entry<BearingRoute> { key ->
+                entry<BearingRoute>(metadata = WearNavTransitions) { key ->
                     BearingScreen(
                         initialBearing = key.initialBearing,
                         hasLockedTarget = target != null,
@@ -182,14 +182,14 @@ internal fun CompassApp(
                         scope.launch { compassListState.scrollToItem(0) }
                     }
                 }
-                entry<CalibrationRoute> {
+                entry<CalibrationRoute>(metadata = WearNavTransitions) {
                     CalibrationScreen(
                         available = sensors.compassAvailable,
                         accuracy = sensors.accuracy,
                         fieldStrength = sensors.fieldStrength,
                     )
                 }
-                entry<SettingsRoute> {
+                entry<SettingsRoute>(metadata = WearNavTransitions) {
                     SettingsScreen(
                         preferences = preferences,
                         locationGranted = locationGranted,
@@ -205,15 +205,15 @@ internal fun CompassApp(
                         onComplications = { backStack.add(ComplicationsRoute) },
                     )
                 }
-                entry<CardsRoute> {
+                entry<CardsRoute>(metadata = WearNavTransitions) {
                     CardsSettingsScreen(preferences, onPreferencesChange)
                 }
-                entry<ComplicationsRoute> {
+                entry<ComplicationsRoute>(metadata = WearNavTransitions) {
                     ComplicationsSettingsScreen(preferences) { slot ->
                         backStack.add(ComplicationChoiceRoute(slot))
                     }
                 }
-                entry<ComplicationChoiceRoute> { key ->
+                entry<ComplicationChoiceRoute>(metadata = WearNavTransitions) { key ->
                     ChoiceScreen(
                         title = key.slot.label,
                         options = DialComplication.entries,
@@ -234,7 +234,7 @@ internal fun CompassApp(
                         backStack.removeLastOrNull()
                     }
                 }
-                entry<PressureUnitRoute> {
+                entry<PressureUnitRoute>(metadata = WearNavTransitions) {
                     ChoiceScreen(
                         title = R.string.pressure_unit,
                         options = PressureUnit.entries,
@@ -245,7 +245,7 @@ internal fun CompassApp(
                         backStack.removeLastOrNull()
                     }
                 }
-                entry<CoordinateFormatRoute> {
+                entry<CoordinateFormatRoute>(metadata = WearNavTransitions) {
                     ChoiceScreen(
                         title = R.string.coordinate_format,
                         options = CoordinateFormat.entries,
