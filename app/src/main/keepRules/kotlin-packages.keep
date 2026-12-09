@@ -1,0 +1,6 @@
+# Kotlin multifile facades (e.g. CollectionsKt) are chains of package-private classes that extend
+# each other. R8's default repackaging (AGP 9.1+) can move one part of a chain to the root package
+# while its superclass stays behind, which fails at launch with IllegalAccessError. Keeping the
+# Kotlin package names stops those classes from being repackaged; they are still shrunk, optimized
+# and renamed.
+-keeppackagenames kotlin.**
