@@ -340,7 +340,18 @@ internal fun CompassScreen(
                     SensorCard(
                         title = R.string.altimeter,
                         value = altitude?.let {
-                            distanceReading(it, preferences.imperial, elevationUnit)
+                            // Precision follows the source the subtitle names: a GPS fix earns
+                            // its decimals, the standard-atmosphere fallback does not.
+                            distanceReading(
+                                meters = it,
+                                imperial = preferences.imperial,
+                                unit = elevationUnit,
+                                fractionDigits = if (gpsAltitude != null) {
+                                    DISTANCE_FRACTION_DIGITS
+                                } else {
+                                    BAROMETRIC_ALTITUDE_FRACTION_DIGITS
+                                },
+                            )
                         } ?: stringResource(
                             if (state.barometerAvailable) R.string.waiting_pressure
                             else state.locationStatus.readingLabel(),
