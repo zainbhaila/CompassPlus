@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.wear.compose.material3.curvedText
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 import androidx.wear.compose.ui.tooling.preview.WearPreviewFontScales
 import com.zainb.compassplus.R
+import com.zainb.compassplus.data.BorderSlot
 import com.zainb.compassplus.math.shortestTurn
 import com.zainb.compassplus.presentation.theme.CompassColors
 import com.zainb.compassplus.presentation.theme.CompassPlusTheme
@@ -48,6 +50,58 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+/**
+ * The text currently assigned to each bezel slot, or `null` where a slot is empty.
+ *
+ * Four nullable strings rather than a `Map<BorderSlot, String>` on purpose: `Map` is an interface,
+ * so Compose infers it unstable and [CompassFace] - the most expensive composable here - could
+ * never skip, and a freshly built map allocated per composition would never compare equal anyway.
+ */
+@Immutable
+internal data class BorderComplications(
+    val upperLeft: String? = null,
+    val upperRight: String? = null,
+    val lowerLeft: String? = null,
+    val lowerRight: String? = null,
+) {
+    val isEmpty: Boolean
+        get() = upperLeft == null && upperRight == null && lowerLeft == null && lowerRight == null
+
+    operator fun get(slot: BorderSlot): String? = when (slot) {
+        BorderSlot.UPPER_LEFT -> upperLeft
+        BorderSlot.UPPER_RIGHT -> upperRight
+        BorderSlot.LOWER_LEFT -> lowerLeft
+        BorderSlot.LOWER_RIGHT -> lowerRight
+    }
+}
+
+/**
+ * Where each bezel slot sits, in [CurvedLayout] anchor degrees: 0° is 3 o'clock, 90° is 6 o'clock,
+ * and angles increase clockwise, so the upper slots carry the larger values. Anchors are centres,
+ * not edges, because [CurvedLayout] defaults to `AnchorType.Center`.
+ *
+ * The four are spaced evenly around the clock at 6 o'clock, which is why the upper pair is not
+ * symmetric about 270°: the gap each slot has to its neighbours is what bounds
+ * [BORDER_SWEEP_ANGLE], and even spacing is what makes a single sweep angle usable for all four.
+ */
+private val BorderSlot.anchorDegrees: Float
+    get() = when (this) {
+        BorderSlot.UPPER_LEFT -> 230f
+        BorderSlot.UPPER_RIGHT -> 310f
+        BorderSlot.LOWER_LEFT -> 150f
+        BorderSlot.LOWER_RIGHT -> 30f
+    }
+
+/**
+ * Widest arc a bezel complication may occupy.
+ *
+ * This is the geometric ceiling, not a taste choice. Anchors are centres, so a slot reaches half
+ * this either side: at 78° each spans ±39°, leaving 2° of clearance against both neighbouring slots
+ * (80° apart) and against the clock at 6 o'clock, which takes 90° ± 19°. Raising it further makes
+ * neighbours collide; the clock's own footprint is what caps it.
+ */
+private const val BORDER_SWEEP_ANGLE = 78f
 
 @Composable
 internal fun CompassFace(
@@ -57,12 +111,9 @@ internal fun CompassFace(
     compassAvailable: Boolean,
     modifier: Modifier = Modifier,
     showTime: Boolean = true,
-    coordinates: Pair<String, String>? = null,
-    pressure: String? = null,
-    altitude: String? = null,
+    complications: BorderComplications = BorderComplications(),
 ) {
-    val hasBorderItems =
-        showTime || coordinates != null || pressure != null || altitude != null
+    val hasBorderItems = showTime || !complications.isEmpty
     val dialInset = if (hasBorderItems) 17.dp else 5.dp
     val scheme = MaterialTheme.colorScheme
 
@@ -110,36 +161,21 @@ internal fun CompassFace(
             }
         }
 
-        if (coordinates != null) {
+        // Walking the slots rather than the map keeps the draw order fixed, whatever order the
+        // caller happened to build its entries in.
+        for (slot in BorderSlot.entries) {
+            val text = complications[slot] ?: continue
             BorderComplication(
-                text = coordinates.first,
-                anchor = 228f,
-                direction = CurvedDirection.Angular.Clockwise,
-                maxSweepAngle = 76f,
-            )
-            BorderComplication(
-                text = coordinates.second,
-                anchor = 312f,
-                direction = CurvedDirection.Angular.Clockwise,
-                maxSweepAngle = 76f,
-            )
-        }
-
-        if (pressure != null) {
-            BorderComplication(
-                text = pressure,
-                anchor = 150f,
-                direction = CurvedDirection.Angular.CounterClockwise,
-                maxSweepAngle = 90f,
-            )
-        }
-
-        if (altitude != null) {
-            BorderComplication(
-                text = altitude,
-                anchor = 30f,
-                direction = CurvedDirection.Angular.CounterClockwise,
-                maxSweepAngle = 76f,
+                text = text,
+                anchor = slot.anchorDegrees,
+                // Each pair sweeps away from the vertical axis so the text reads outward.
+                direction = when (slot) {
+                    BorderSlot.UPPER_LEFT, BorderSlot.UPPER_RIGHT ->
+                        CurvedDirection.Angular.Clockwise
+                    BorderSlot.LOWER_LEFT, BorderSlot.LOWER_RIGHT ->
+                        CurvedDirection.Angular.CounterClockwise
+                },
+                maxSweepAngle = BORDER_SWEEP_ANGLE,
             )
         }
     }
@@ -399,9 +435,12 @@ private fun CompassFacePreview() {
             compassAvailable = true,
             modifier = Modifier.fillMaxSize(),
             showTime = true,
-            coordinates = Pair("37.4122°N", "122.0184°W"),
-            pressure = "2900.93 mmHg",
-            altitude = "1402 ft",
+            complications = BorderComplications(
+                upperLeft = "37.412°N",
+                upperRight = "122.018°W",
+                lowerLeft = "29.92 inHg",
+                lowerRight = "1402 ft",
+            ),
         )
     }
 }

@@ -79,6 +79,27 @@ class CompassSensorsTest {
         assertNull(sensors.accuracy)
         assertNull(sensors.fieldStrength)
     }
+
+    @Test
+    fun inclinometerUsesDisplayAxesAndOnlyPublishesWhenRequested() {
+        val backend = FakeSensorBackend()
+        val sensors = CompassSensors({ backend }, { Surface.ROTATION_90 })
+        backend.remappedUp = floatArrayOf(0.75f, -0.5f, 0.4330127f)
+
+        sensors.start(readPressure = false)
+        sensors.onRotationVectorSample(floatArrayOf(0f))
+        assertNull(sensors.inclination)
+
+        sensors.start(readPressure = false, readInclination = true)
+        sensors.onRotationVectorSample(floatArrayOf(0f))
+
+        assertEquals(SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X, backend.remapAxes)
+        assertEquals(30f, sensors.inclination!!.pitch, 0.001f)
+        assertEquals(-60f, sensors.inclination!!.roll, 0.001f)
+        assertFalse(backend.gravityRegistered)
+        sensors.stop()
+        assertNull(sensors.inclination)
+    }
 }
 
 private class FakeSensorBackend(
@@ -92,6 +113,8 @@ private class FakeSensorBackend(
     var magnetometerRegistered = false
     var barometerRegistered = false
     var lastRate: Int? = null
+    var remappedUp: FloatArray? = null
+    var remapAxes: Pair<Int, Int>? = null
 
     override fun registerRotationVector(rate: Int): Boolean {
         rotationRegistered = true
@@ -147,5 +170,7 @@ private class FakeSensorBackend(
 
     override fun remapCoordinateSystem(inR: FloatArray, x: Int, y: Int, outR: FloatArray) {
         inR.copyInto(outR)
+        remapAxes = x to y
+        remappedUp?.copyInto(outR, destinationOffset = 6)
     }
 }

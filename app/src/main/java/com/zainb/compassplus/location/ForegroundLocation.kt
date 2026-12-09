@@ -112,7 +112,19 @@ internal class ForegroundLocation internal constructor(
     var altitudeMeters by mutableStateOf<Double?>(null)
         private set
 
-    fun start(highAccuracy: Boolean = true) {
+    fun start(highAccuracy: Boolean = true): Unit = start(highAccuracy, allowCachedFix = true)
+
+    /**
+     * Restarts the request while refusing the cached-fix shortcut, so the next fix published is
+     * genuinely new.
+     *
+     * Only worth anything for the declination-only case, which asks for a single low-accuracy fix
+     * and will happily reuse a cached one up to half an hour old. Note this clears [fix] until the
+     * provider answers, so callers should expect a brief gap.
+     */
+    fun refresh(highAccuracy: Boolean = true): Unit = start(highAccuracy, allowCachedFix = false)
+
+    private fun start(highAccuracy: Boolean, allowCachedFix: Boolean) {
         stop()
         if (!backend.hasCoarseOrFinePermission) {
             status = LocationStatus.PERMISSION_REQUIRED
@@ -171,20 +183,22 @@ internal class ForegroundLocation internal constructor(
         activeCallback = callback
 
         try {
-            val maxCacheAgeNanos = if (highAccuracy) 300_000_000_000L else 1_800_000_000_000L
-            val nowNanos = backend.elapsedRealtimeNanos()
-            val cached = available.mapNotNull { candidate ->
-                runCatching { backend.getLastKnownLocation(candidate) }.getOrNull()
-            }.filter { cachedFix ->
-                val ageNanos = nowNanos - cachedFix.elapsedRealtimeNanos
-                ageNanos in 0..maxCacheAgeNanos
-            }.maxByOrNull { it.elapsedRealtimeNanos }
+            if (allowCachedFix) {
+                val maxCacheAgeNanos = if (highAccuracy) 300_000_000_000L else 1_800_000_000_000L
+                val nowNanos = backend.elapsedRealtimeNanos()
+                val cached = available.mapNotNull { candidate ->
+                    runCatching { backend.getLastKnownLocation(candidate) }.getOrNull()
+                }.filter { cachedFix ->
+                    val ageNanos = nowNanos - cachedFix.elapsedRealtimeNanos
+                    ageNanos in 0..maxCacheAgeNanos
+                }.maxByOrNull { it.elapsedRealtimeNanos }
 
-            if (cached != null) {
-                publishFix(cached, activeScope, callback)
-                if (!highAccuracy) {
-                    // One approximate location is sufficient for true north declination.
-                    return
+                if (cached != null) {
+                    publishFix(cached, activeScope, callback)
+                    if (!highAccuracy) {
+                        // One approximate location is sufficient for true north declination.
+                        return
+                    }
                 }
             }
 

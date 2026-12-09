@@ -2,14 +2,17 @@ package com.zainb.compassplus.presentation
 
 import android.hardware.SensorManager
 import android.text.format.DateFormat
+import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,9 +30,11 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -94,8 +99,10 @@ import androidx.wear.compose.material3.timeTextCurvedText
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 import androidx.wear.compose.ui.tooling.preview.WearPreviewFontScales
 import com.zainb.compassplus.R
+import com.zainb.compassplus.data.BorderSlot
 import com.zainb.compassplus.data.CompassPreferences
 import com.zainb.compassplus.data.CoordinateFormat
+import com.zainb.compassplus.data.DialComplication
 import com.zainb.compassplus.data.PressureUnit
 import com.zainb.compassplus.location.LocationSnapshot
 import com.zainb.compassplus.location.LocationStatus
@@ -106,7 +113,14 @@ import com.zainb.compassplus.math.parseBearing
 import com.zainb.compassplus.math.toDms
 import com.zainb.compassplus.math.toUtm
 import com.zainb.compassplus.presentation.theme.CompassPlusTheme
+import com.zainb.compassplus.sensors.Inclination
+import java.math.MathContext
+import java.text.NumberFormat
 import kotlin.math.abs
+import kotlin.math.round
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal data class CompassUiState(
@@ -122,11 +136,14 @@ internal data class CompassUiState(
     val gpsAltitudeMeters: Double?,
     val target: Int?,
     val locationSettingsRequired: Boolean,
+    val declination: Float? = null,
+    val inclinationProvider: () -> Inclination? = { null },
 )
 
 internal data class CompassActions(
     val onLocationPermission: () -> Unit = {},
     val onLocationSettings: () -> Unit = {},
+    val onRefreshLocation: () -> Unit = {},
     val onBearing: () -> Unit = {},
     val onCalibrate: () -> Unit = {},
     val onSettings: () -> Unit = {},
@@ -141,40 +158,16 @@ internal fun CompassScreen(
     val preferences = state.preferences
     val fix = state.fix
     val cardinals = rememberCardinalDirections()
+    // The inclinometer's zero reference, captured from a live reading when the user tares. Held
+    // here rather than in the card so the bezel complication reports the same angles.
+    var tarePitch by rememberSaveable { mutableStateOf(Float.NaN) }
+    var tareRoll by rememberSaveable { mutableStateOf(Float.NaN) }
+    val tared = !tarePitch.isNaN() && !tareRoll.isNaN()
     val elevationUnit = stringResource(if (preferences.imperial) R.string.unit_ft else R.string.unit_m)
-    val pressureText = if (preferences.showBarometer) state.pressure?.let { hpa ->
-        val unit = preferences.pressureUnit
-        stringResource(
-            R.string.measurement,
-            stringResource(unit.valueFormat, hpa * unit.factor),
-            stringResource(unit.label),
-        )
-    } else {
-        null
+    val barometricAltitudeMeters = state.pressure?.let { hpa ->
+        SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, hpa)
     }
-    val barometricAltitudeMeters = if (preferences.showBarometer) state.pressure?.let { hpa ->
-        SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, hpa).toDouble()
-    } else {
-        null
-    }
-    val barometricAltitudeText = barometricAltitudeMeters?.let { meters ->
-        stringResource(
-            R.string.measurement,
-            metersToUnits(meters, preferences.imperial).toString(),
-            elevationUnit,
-        )
-    }
-    val gpsAltitudeMeters = if (preferences.showBarometer) state.gpsAltitudeMeters else null
-    val gpsAltitudeText = gpsAltitudeMeters?.let { meters ->
-        stringResource(
-            R.string.measurement,
-            metersToUnits(meters, preferences.imperial).toString(),
-            elevationUnit,
-        )
-    }
-    val primaryAltitudeText = gpsAltitudeText ?: barometricAltitudeText
-
-    val borderCoordinates = if (preferences.showDialReadings && preferences.showCoordinates && fix != null) {
+    val borderCoordinates = if (preferences.usesBorderCoordinates && fix != null) {
         val locale = LocalConfiguration.current.locales[0]
         remember(fix.latitude, fix.longitude, preferences.coordinateFormat, cardinals, locale) {
             formatBorderCoordinates(
@@ -213,6 +206,58 @@ internal fun CompassScreen(
             rotaryScrollableBehavior = rememberCompassRotarySnapBehavior(listState),
         ) {
             item(key = "face", contentType = "face") {
+                val inclinationProvider = state.inclinationProvider
+                val roundedTilt = if (preferences.hasComplication(DialComplication.INCLINOMETER)) {
+                    // Rounding inside the derived state keeps the dial off the recomposition path
+                    // until the displayed whole degrees actually change.
+                    val rounded by remember(inclinationProvider, tarePitch, tareRoll) {
+                        derivedStateOf {
+                            inclinationProvider()
+                                ?.relativeTo(tarePitch, tareRoll)
+                                ?.roundedToDegrees()
+                        }
+                    }
+                    rounded?.let {
+                        stringResource(R.string.inclination_border, it.pitch, it.roll)
+                    }
+                } else {
+                    null
+                }
+                val textForSlot: @Composable (BorderSlot) -> String? = { slot ->
+                    when (preferences.complicationAt(slot)) {
+                        DialComplication.NONE -> null
+                        DialComplication.LATITUDE -> borderCoordinates?.first
+                        DialComplication.LONGITUDE -> borderCoordinates?.second
+                        DialComplication.DECLINATION -> state.declination?.let {
+                            stringResource(
+                                R.string.declination_border,
+                                declinationReading(it, cardinals, compact = true),
+                            )
+                        }
+                        DialComplication.INCLINOMETER -> roundedTilt
+                        DialComplication.PRESSURE -> state.pressure?.let { hpa ->
+                            val unit = preferences.pressureUnit
+                            stringResource(
+                                R.string.measurement,
+                                stringResource(unit.valueFormat, hpa * unit.factor),
+                                stringResource(unit.label),
+                            )
+                        }
+                        DialComplication.COMBINED_ALTITUDE ->
+                            (state.gpsAltitudeMeters ?: barometricAltitudeMeters?.toDouble())
+                                ?.let { compactAltitude(it, preferences.imperial, elevationUnit) }
+                        DialComplication.GPS_ALTITUDE -> state.gpsAltitudeMeters
+                            ?.let { compactAltitude(it, preferences.imperial, elevationUnit) }
+                        DialComplication.BAROMETRIC_ALTITUDE -> barometricAltitudeMeters?.toDouble()
+                            ?.let { compactAltitude(it, preferences.imperial, elevationUnit) }
+                    }
+                }
+                val borderText = BorderComplications(
+                    upperLeft = textForSlot(BorderSlot.UPPER_LEFT),
+                    upperRight = textForSlot(BorderSlot.UPPER_RIGHT),
+                    lowerLeft = textForSlot(BorderSlot.LOWER_LEFT),
+                    lowerRight = textForSlot(BorderSlot.LOWER_RIGHT),
+                )
                 CompassFace(
                     headingProvider = state.headingProvider,
                     target = state.target,
@@ -220,9 +265,7 @@ internal fun CompassScreen(
                     compassAvailable = state.compassAvailable,
                     modifier = Modifier.size(viewportWidth, viewportHeight),
                     showTime = preferences.showTime,
-                    coordinates = borderCoordinates,
-                    pressure = pressureText.takeIf { preferences.showDialReadings },
-                    altitude = primaryAltitudeText.takeIf { preferences.showDialReadings },
+                    complications = borderText,
                 )
             }
             item(key = "bearing", contentType = "action") {
@@ -257,32 +300,153 @@ internal fun CompassScreen(
             }
             if (preferences.showBarometer) {
                 item(key = "pressure", contentType = "card") {
+                    val unit = preferences.pressureUnit
                     SensorCard(
                         title = R.string.barometer,
-                        value = pressureText ?: stringResource(
+                        value = state.pressure?.let { hpa ->
+                            stringResource(
+                                R.string.measurement,
+                                roundedNumber(
+                                hpa.toString().toBigDecimal() * unit.factor.toBigDecimal(),
+                                PRESSURE_FRACTION_DIGITS,
+                            ),
+                                stringResource(unit.label),
+                            )
+                        } ?: stringResource(
                             if (state.barometerAvailable) R.string.waiting_pressure
                             else R.string.barometer_unavailable,
                         ),
                         modifier = itemHorizontalPadding,
-                        detail = barometricAltitudeText?.let {
-                            stringResource(R.string.converted_altitude_detail, it)
+                        detail = barometricAltitudeMeters?.let {
+                            stringResource(
+                                R.string.converted_altitude_detail,
+                                // Whole units: this is derived from the standard atmosphere, so it
+                                // is only ever good to a few metres whatever the arithmetic says.
+                                distanceReading(
+                                    meters = it,
+                                    imperial = preferences.imperial,
+                                    unit = elevationUnit,
+                                    fractionDigits = BAROMETRIC_ALTITUDE_FRACTION_DIGITS,
+                                ),
+                            )
                         },
                     )
                 }
-                if (state.barometerAvailable || gpsAltitudeText != null) {
-                    item(key = "altitude", contentType = "card") {
-                        SensorCard(
-                            title = R.string.altimeter,
-                            value = primaryAltitudeText ?: stringResource(R.string.waiting_pressure),
-                            modifier = itemHorizontalPadding,
-                            detail = when {
-                                gpsAltitudeText != null -> stringResource(R.string.altitude_source_gps)
-                                barometricAltitudeText != null ->
-                                    stringResource(R.string.altitude_source_barometer)
-                                else -> null
-                            },
-                        )
+            }
+            if (preferences.showAltimeter) {
+                item(key = "altitude", contentType = "card") {
+                    val gpsAltitude = state.gpsAltitudeMeters
+                    val altitude = gpsAltitude ?: barometricAltitudeMeters
+                    SensorCard(
+                        title = R.string.altimeter,
+                        value = altitude?.let {
+                            distanceReading(it, preferences.imperial, elevationUnit)
+                        } ?: stringResource(
+                            if (state.barometerAvailable) R.string.waiting_pressure
+                            else state.locationStatus.readingLabel(),
+                        ),
+                        modifier = itemHorizontalPadding,
+                        detail = when {
+                            gpsAltitude != null -> stringResource(R.string.altitude_source_gps)
+                            altitude != null -> stringResource(R.string.altitude_source_barometer)
+                            else -> null
+                        },
+                    )
+                }
+            }
+            if (preferences.showInclinometer) {
+                item(key = "inclination", contentType = "card") {
+                    val inclinationProvider = state.inclinationProvider
+                    // Quantising inside the derived state is what keeps this card off the
+                    // recomposition path: the raw floats differ on every sample, so formatting them
+                    // directly re-laid out the text at the sensor's rate.
+                    val tilt by remember(inclinationProvider, tarePitch, tareRoll) {
+                        derivedStateOf {
+                            inclinationProvider()
+                                ?.relativeTo(tarePitch, tareRoll)
+                                ?.quantisedToTenths()
+                        }
                     }
+                    val reading = tilt
+                    SensorCard(
+                        title = R.string.inclinometer,
+                        value = reading?.let {
+                            stringResource(
+                                R.string.inclination_card,
+                                roundedNumber(it.pitch, TILT_FRACTION_DIGITS),
+                                roundedNumber(it.roll, TILT_FRACTION_DIGITS),
+                            )
+                        } ?: stringResource(
+                            if (state.compassAvailable) R.string.waiting_sensor
+                            else R.string.inclinometer_unavailable,
+                        ),
+                        modifier = itemHorizontalPadding,
+                        detail = when {
+                            tared -> stringResource(R.string.tilt_clear_zero)
+                            reading != null -> stringResource(R.string.tilt_set_zero)
+                            else -> null
+                        },
+                        onClick = if (tared || reading != null) {
+                            {
+                                if (tared) {
+                                    tarePitch = Float.NaN
+                                    tareRoll = Float.NaN
+                                } else {
+                                    // Read at click time, not composition time, so this card does
+                                    // not resubscribe to the sensor. Tare also captures the
+                                    // untared angle, so re-taring re-zeroes from level rather than
+                                    // compounding the offset already applied.
+                                    inclinationProvider()?.let {
+                                        tarePitch = it.pitch
+                                        tareRoll = it.roll
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            if (preferences.showDeclination) {
+                item(key = "declination", contentType = "card") {
+                    val declinationFix = state.fix
+                    // Declination is computed from a single cached fix that can outlive the walk
+                    // that invalidated it, so show how old it is and let a tap ask for a new one.
+                    val now by produceState(System.currentTimeMillis()) {
+                        while (true) {
+                            value = System.currentTimeMillis()
+                            delay(FIX_AGE_TICK)
+                        }
+                    }
+                    SensorCard(
+                        title = R.string.declination,
+                        value = state.declination?.let {
+                            declinationReading(it, cardinals, compact = false)
+                        } ?: stringResource(state.locationStatus.readingLabel()),
+                        modifier = itemHorizontalPadding,
+                        detail = declinationFix?.let {
+                            // Clamped to the past: a fix carries the provider's clock, which can
+                            // run ahead of ours, and "in 8 sec." is nonsense for a reading we
+                            // already have. Sub-minute ages get their own wording for the same
+                            // reason - "0 min. ago" is a worse way to say "just now".
+                            val fixTime = minOf(it.timeMillis, now)
+                            if (now - fixTime < DateUtils.MINUTE_IN_MILLIS) {
+                                stringResource(R.string.declination_fix_fresh)
+                            } else {
+                                stringResource(
+                                    R.string.declination_fix_age,
+                                    DateUtils.getRelativeTimeSpanString(
+                                        fixTime,
+                                        now,
+                                        DateUtils.MINUTE_IN_MILLIS,
+                                        DateUtils.FORMAT_ABBREV_RELATIVE,
+                                    ),
+                                )
+                            }
+                        },
+                        onClick = actions.onRefreshLocation.takeIf { declinationFix != null },
+                    )
                 }
             }
             if (preferences.needsLocationPrompt) {
@@ -313,27 +477,128 @@ internal fun CompassScreen(
                                 modifier = itemHorizontalPadding,
                             )
                         }
-                    fix == null -> item(key = "location_wait", contentType = "card") {
-                        SensorCard(
-                            title = if (preferences.showCoordinates) {
-                                R.string.coordinates
-                            } else {
-                                R.string.true_north
-                            },
-                            value = stringResource(
-                                if (state.locationStatus == LocationStatus.UNAVAILABLE) {
-                                    R.string.location_unavailable
+                    fix == null && (preferences.showCoordinates || !preferences.magneticNorth) ->
+                        item(key = "location_wait", contentType = "card") {
+                            SensorCard(
+                                title = if (preferences.showCoordinates) {
+                                    R.string.coordinates
                                 } else {
-                                    R.string.waiting_location
+                                    R.string.true_north
                                 },
-                            ),
-                            modifier = itemHorizontalPadding,
-                        )
-                    }
+                                value = stringResource(state.locationStatus.readingLabel()),
+                                modifier = itemHorizontalPadding,
+                            )
+                        }
                 }
             }
         }
     }
+}
+
+/** Pitch and roll as the whole degrees the bezel shows, so redraws track the visible value. */
+private data class RoundedTilt(val pitch: Int, val roll: Int)
+
+private fun Inclination.roundedToDegrees() = RoundedTilt(pitch.roundToInt(), roll.roundToInt())
+
+/**
+ * Pitch and roll snapped to the tenth of a degree the card shows.
+ *
+ * A tenth is already finer than the sensor can justify, and snapping is what lets the card compare
+ * equal between samples so it stops recomposing on sensor noise alone.
+ */
+private fun Inclination.quantisedToTenths() = Inclination(
+    pitch = round(pitch * 10f) / 10f,
+    roll = round(roll * 10f) / 10f,
+)
+
+/** How often the declination card re-reads the clock to age its fix. */
+private val FIX_AGE_TICK = 15.seconds
+
+/**
+ * Re-zeroes a reading against a tared reference, so the inclinometer measures slope relative to
+ * whatever the user called level rather than relative to gravity.
+ *
+ * [Float.NaN] means no reference has been captured, in which case the reading passes through.
+ */
+private fun Inclination.relativeTo(pitchZero: Float, rollZero: Float): Inclination =
+    if (pitchZero.isNaN() || rollZero.isNaN()) {
+        this
+    } else {
+        Inclination(pitch = pitch - pitchZero, roll = roll - rollZero)
+    }
+
+@StringRes
+private fun LocationStatus.readingLabel(): Int = when (this) {
+    LocationStatus.PERMISSION_REQUIRED -> R.string.allow_location
+    LocationStatus.DISABLED -> R.string.enable_location
+    LocationStatus.UNAVAILABLE -> R.string.location_unavailable
+    LocationStatus.WAITING -> R.string.waiting_location
+    LocationStatus.AVAILABLE -> R.string.no_reading
+}
+
+// Decimal places each card keeps. Capping matters beyond taste: unit conversion rarely terminates,
+// so an uncapped 43.3 m altitude reads as `142.0603674540682 ft` - sixteen digits of
+// [MathContext.DECIMAL64], none of which the sensor earned.
+private const val PRESSURE_FRACTION_DIGITS = 2
+private const val DISTANCE_FRACTION_DIGITS = 2
+private const val BAROMETRIC_ALTITUDE_FRACTION_DIGITS = 0
+private const val COORDINATE_FRACTION_DIGITS = 4
+private const val DECLINATION_FRACTION_DIGITS = 3
+private const val TILT_FRACTION_DIGITS = 1
+
+/**
+ * Formats to exactly [fractionDigits] decimals, padding as well as rounding, so 43.399 at two
+ * decimals reads `43.40` rather than `43.4`. The trailing zero is the point: it says the reading is
+ * known to that place, where a ragged `43.4` would imply it stopped being known sooner.
+ */
+@Composable
+private fun roundedNumber(value: Number, fractionDigits: Int): String {
+    val locale = LocalConfiguration.current.locales[0]
+    val formatter = remember(locale, fractionDigits) {
+        NumberFormat.getNumberInstance(locale).apply {
+            isGroupingUsed = false
+            minimumFractionDigits = fractionDigits
+            maximumFractionDigits = fractionDigits
+        }
+    }
+    return formatter.format(value.toString().toBigDecimal())
+}
+
+@Composable
+private fun compactAltitude(meters: Double, imperial: Boolean, unit: String): String =
+    stringResource(R.string.altitude_border, metersToUnits(meters, imperial), unit)
+
+/** A length in metres, shown in the user's unit: altitude, and horizontal accuracy. */
+@Composable
+private fun distanceReading(
+    meters: Number,
+    imperial: Boolean,
+    unit: String,
+    fractionDigits: Int = DISTANCE_FRACTION_DIGITS,
+): String {
+    val value = if (imperial) {
+        meters.toString().toBigDecimal().divide(0.3048.toBigDecimal(), MathContext.DECIMAL64)
+    } else {
+        meters
+    }
+    return stringResource(R.string.measurement, roundedNumber(value, fractionDigits), unit)
+}
+
+@Composable
+private fun declinationReading(degrees: Float, cardinals: CardinalDirections, compact: Boolean): String {
+    val magnitude = abs(degrees)
+    val value = if (compact) {
+        stringResource(R.string.value_one_decimal, magnitude)
+    } else {
+        roundedNumber(magnitude, DECLINATION_FRACTION_DIGITS)
+    }
+    val hemisphere = when {
+        degrees == 0f || compact && magnitude < 0.05f -> ""
+        degrees < 0f -> cardinals.west
+        else -> cardinals.east
+    }
+    return if (hemisphere.isEmpty()) stringResource(R.string.decimal_degrees, value)
+    else stringResource(R.string.measurement, stringResource(R.string.decimal_degrees, value), hemisphere)
 }
 
 @Composable
@@ -402,8 +667,7 @@ private fun TransformingLazyColumnItemScope.CoordinatesCard(
         detail = fix.accuracyMeters?.let { accuracy ->
             stringResource(
                 R.string.location_accuracy,
-                metersToUnits(accuracy.toDouble(), imperial),
-                accuracyUnit,
+                distanceReading(accuracy, imperial, accuracyUnit),
             )
         },
     )
@@ -419,8 +683,13 @@ private fun coordinateReading(
     val ns = cardinals.latitudeHemisphere(latitude)
     val ew = cardinals.longitudeHemisphere(longitude)
     return when (format) {
-        CoordinateFormat.DD ->
-            stringResource(R.string.coordinates_dd, abs(latitude), ns, abs(longitude), ew)
+        CoordinateFormat.DD -> stringResource(
+            R.string.coordinates_dd,
+            roundedNumber(abs(latitude), COORDINATE_FRACTION_DIGITS),
+            ns,
+            roundedNumber(abs(longitude), COORDINATE_FRACTION_DIGITS),
+            ew,
+        )
         CoordinateFormat.DMS -> stringResource(
             R.string.coordinate_pair,
             dmsReading(latitude, ns),
@@ -435,9 +704,9 @@ private fun coordinateReading(
                     R.string.coordinates_utm,
                     utm.zone,
                     cardinals.utmBand(utm.north),
-                    utm.easting,
+                    roundedNumber(utm.easting, COORDINATE_FRACTION_DIGITS),
                     cardinals.east,
-                    utm.northing,
+                    roundedNumber(utm.northing, COORDINATE_FRACTION_DIGITS),
                     cardinals.north,
                 )
             }
@@ -447,8 +716,15 @@ private fun coordinateReading(
 
 @Composable
 private fun dmsReading(value: Double, hemisphere: String): String {
+    // Same conversion the bezel uses, just without its rounding step.
     val dms = toDms(value)
-    return stringResource(R.string.coordinate_dms, dms.degrees, dms.minutes, dms.seconds, hemisphere)
+    return stringResource(
+        R.string.coordinate_dms,
+        dms.degrees,
+        dms.minutes,
+        roundedNumber(dms.seconds, COORDINATE_FRACTION_DIGITS),
+        hemisphere,
+    )
 }
 
 @Composable
@@ -806,31 +1082,20 @@ internal fun SettingsScreen(
     onChange: (CompassPreferences) -> Unit,
     onPressureUnit: () -> Unit,
     onCoordinateFormat: () -> Unit,
+    onCards: () -> Unit,
+    onComplications: () -> Unit,
 ) {
     WatchList {
         item { Header(R.string.settings) }
         item {
-            WatchSwitch(R.string.show_barometer, preferences.showBarometer) {
-                onChange(preferences.copy(showBarometer = it))
-            }
+            WatchAction(label = R.string.cards, onClick = onCards)
         }
         item {
-            WatchSwitch(R.string.show_coordinates, preferences.showCoordinates) {
-                onChange(preferences.copy(showCoordinates = it))
-            }
+            WatchAction(label = R.string.complications, onClick = onComplications)
         }
         item {
             WatchSwitch(R.string.show_time, preferences.showTime) {
                 onChange(preferences.copy(showTime = it))
-            }
-        }
-        item {
-            WatchSwitch(
-                label = R.string.show_dial_readings,
-                checked = preferences.showDialReadings,
-                detail = stringResource(R.string.show_dial_readings_detail),
-            ) {
-                onChange(preferences.copy(showDialReadings = it))
             }
         }
         item {
@@ -876,6 +1141,54 @@ internal fun SettingsScreen(
 }
 
 @Composable
+internal fun CardsSettingsScreen(preferences: CompassPreferences, onChange: (CompassPreferences) -> Unit) {
+    WatchList {
+        item { Header(R.string.cards) }
+        item {
+            WatchSwitch(R.string.barometer, preferences.showBarometer) {
+                onChange(preferences.copy(showBarometer = it))
+            }
+        }
+        item {
+            WatchSwitch(R.string.altimeter, preferences.showAltimeter) {
+                onChange(preferences.copy(showAltimeter = it))
+            }
+        }
+        item {
+            WatchSwitch(R.string.coordinates, preferences.showCoordinates) {
+                onChange(preferences.copy(showCoordinates = it))
+            }
+        }
+        item {
+            WatchSwitch(R.string.inclinometer, preferences.showInclinometer) {
+                onChange(preferences.copy(showInclinometer = it))
+            }
+        }
+        item {
+            WatchSwitch(R.string.declination, preferences.showDeclination) {
+                onChange(preferences.copy(showDeclination = it))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ComplicationsSettingsScreen(preferences: CompassPreferences, onChoose: (BorderSlot) -> Unit) {
+    WatchList {
+        item { Header(R.string.complications) }
+        for (slot in BorderSlot.entries) {
+            item(key = slot.name) {
+                WatchAction(
+                    label = slot.label,
+                    onClick = { onChoose(slot) },
+                    detail = stringResource(preferences.complicationAt(slot).label),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TransformingLazyColumnItemScope.LocationPermissionAction(
     settingsRequired: Boolean,
     onClick: () -> Unit,
@@ -895,7 +1208,7 @@ internal fun <T> ChoiceScreen(
     options: List<T>,
     selected: T,
     label: @Composable (T) -> String,
-    detail: (@Composable (T) -> String)? = null,
+    detail: (@Composable (T) -> String?)? = null,
     onSelect: (T) -> Unit,
 ) {
     WatchList {
@@ -903,11 +1216,12 @@ internal fun <T> ChoiceScreen(
         options.forEach { option ->
             item {
                 val spec = rememberTransformationSpec()
+                val secondaryLabel = detail?.invoke(option)
                 RadioButton(
                     selected = selected == option,
                     onSelect = { onSelect(option) },
                     label = { Text(label(option)) },
-                    secondaryLabel = detail?.let { { Text(it(option)) } },
+                    secondaryLabel = secondaryLabel?.let { { Text(it) } },
                     modifier = Modifier
                         .fillMaxWidth()
                         .transformedHeight(this, spec)
@@ -1036,26 +1350,45 @@ private fun TransformingLazyColumnItemScope.SensorCard(
     value: String,
     modifier: Modifier = Modifier,
     detail: String? = null,
+    onClick: (() -> Unit)? = null,
 ) {
     val spec = rememberTransformationSpec()
-    TitleCard(
-        title = {
-            Text(
-                text = stringResource(title),
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        },
-        subtitle = detail?.let { { Text(it) } },
-        modifier = modifier
-            .fillMaxWidth()
-            .transformedHeight(this, spec)
-            .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding),
-        transformation = SurfaceTransformation(spec),
-    ) {
+    val cardModifier = modifier
+        .fillMaxWidth()
+        .transformedHeight(this, spec)
+        .minimumVerticalContentPadding(CardDefaults.minimumVerticalListContentPadding)
+    val cardTitle: @Composable RowScope.() -> Unit = {
+        Text(
+            text = stringResource(title),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+    val cardSubtitle: (@Composable ColumnScope.() -> Unit)? = detail?.let { { Text(it) } }
+    val cardContent: @Composable () -> Unit = {
         Text(
             text = value,
             style = MaterialTheme.typography.bodyLarge,
+        )
+    }
+    // Material3 splits these into separate clickable and non-clickable overloads, so a card only
+    // takes a tap target when it actually has something to do.
+    if (onClick == null) {
+        TitleCard(
+            title = cardTitle,
+            modifier = cardModifier,
+            subtitle = cardSubtitle,
+            transformation = SurfaceTransformation(spec),
+            content = cardContent,
+        )
+    } else {
+        TitleCard(
+            onClick = onClick,
+            title = cardTitle,
+            modifier = cardModifier,
+            subtitle = cardSubtitle,
+            transformation = SurfaceTransformation(spec),
+            content = cardContent,
         )
     }
 }
@@ -1067,7 +1400,14 @@ private fun CompassScreenPreview() {
     CompassPlusTheme {
         CompassScreen(
             state = CompassUiState(
-                preferences = CompassPreferences(),
+                preferences = CompassPreferences(
+                    borderComplications = mapOf(
+                        BorderSlot.UPPER_LEFT to DialComplication.DECLINATION,
+                        BorderSlot.UPPER_RIGHT to DialComplication.INCLINOMETER,
+                        BorderSlot.LOWER_LEFT to DialComplication.PRESSURE,
+                        BorderSlot.LOWER_RIGHT to DialComplication.COMBINED_ALTITUDE,
+                    ),
+                ),
                 headingProvider = { 42f },
                 trueNorth = true,
                 compassAvailable = true,
@@ -1084,6 +1424,8 @@ private fun CompassScreenPreview() {
                     mslAltitudeMeters = 43.3,
                 ),
                 gpsAltitudeMeters = 43.3,
+                declination = 12.856f,
+                inclinationProvider = { Inclination(pitch = -8.56f, roll = 15.72f) },
                 target = 90,
                 locationSettingsRequired = false,
             ),
@@ -1144,6 +1486,8 @@ private fun SettingsScreenPreview() {
             onChange = {},
             onPressureUnit = {},
             onCoordinateFormat = {},
+            onCards = {},
+            onComplications = {},
         )
     }
 }

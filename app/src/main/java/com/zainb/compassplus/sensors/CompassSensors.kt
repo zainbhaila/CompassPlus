@@ -12,9 +12,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.zainb.compassplus.math.normalizeBearing
 import com.zainb.compassplus.math.shortestTurn
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sqrt
+
+internal data class Inclination(val pitch: Float, val roll: Float)
 
 internal interface SensorBackend {
     val hasRotationVector: Boolean
@@ -52,6 +55,7 @@ internal class CompassSensors internal constructor(
     private var receivedRotationVector = false
     private var receivedGravity = false
     private var receivedMagneticField = false
+    private var readInclination = false
 
     var compassAvailable by mutableStateOf(
         backend.hasMagnetometer && (backend.hasRotationVector || backend.hasGravity),
@@ -61,6 +65,8 @@ internal class CompassSensors internal constructor(
         private set
     var heading by mutableStateOf<Float?>(null)
         private set
+    var inclination by mutableStateOf<Inclination?>(null)
+        private set
     var pressure by mutableStateOf<Float?>(null)
         private set
     var accuracy by mutableStateOf<Int?>(null)
@@ -68,11 +74,13 @@ internal class CompassSensors internal constructor(
     var fieldStrength by mutableStateOf<Float?>(null)
         private set
 
-    fun start(readPressure: Boolean, calibrating: Boolean = false) {
+    fun start(readPressure: Boolean, calibrating: Boolean = false, readInclination: Boolean = false) {
         backend.unregisterAll()
         receivedRotationVector = false
         receivedGravity = false
         receivedMagneticField = false
+        this.readInclination = readInclination
+        inclination = null
 
         val rate = if (calibrating) SensorManager.SENSOR_DELAY_GAME else SensorManager.SENSOR_DELAY_UI
         val magRegistered = backend.hasMagnetometer && backend.registerMagnetometer(rate)
@@ -94,6 +102,8 @@ internal class CompassSensors internal constructor(
         receivedGravity = false
         receivedMagneticField = false
         heading = null
+        inclination = null
+        readInclination = false
         pressure = null
         accuracy = null
         fieldStrength = null
@@ -109,7 +119,7 @@ internal class CompassSensors internal constructor(
     internal fun onRotationVectorSample(values: FloatArray) {
         backend.rotationMatrixFromVector(matrix, values)
         receivedRotationVector = true
-        updateHeadingFromMatrix()
+        updateOrientationFromMatrix()
     }
 
     internal fun onGravitySample(values: FloatArray, isAccelerometer: Boolean) {
@@ -141,10 +151,10 @@ internal class CompassSensors internal constructor(
         if (!backend.rotationMatrixFromGravityAndMagnetic(matrix, gravityValues, magneticValues)) {
             return
         }
-        updateHeadingFromMatrix()
+        updateOrientationFromMatrix()
     }
 
-    private fun updateHeadingFromMatrix() {
+    private fun updateOrientationFromMatrix() {
         val (xAxis, yAxis) = when (displayRotation()) {
             Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
             Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
@@ -152,6 +162,14 @@ internal class CompassSensors internal constructor(
             else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
         }
         backend.remapCoordinateSystem(matrix, xAxis, yAxis, screenMatrix)
+
+        if (readInclination) {
+            // Same pitch and roll convention as SensorManager.getOrientation, in display axes.
+            inclination = Inclination(
+                pitch = Math.toDegrees(asin(-screenMatrix[7].toDouble().coerceIn(-1.0, 1.0))).toFloat(),
+                roll = Math.toDegrees(atan2(-screenMatrix[6].toDouble(), screenMatrix[8].toDouble())).toFloat(),
+            )
+        }
 
         // Use the watch's 12-o'clock (+Y) horizontal projection when mostly flat, and smoothly
         // fall back to the gaze (-Z / +Z) vector when tilted upright toward the user's face.

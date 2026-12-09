@@ -23,8 +23,10 @@ import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.navigation3.rememberSwipeDismissableSceneStrategy
 import com.zainb.compassplus.R
+import com.zainb.compassplus.data.BorderSlot
 import com.zainb.compassplus.data.CompassPreferences
 import com.zainb.compassplus.data.CoordinateFormat
+import com.zainb.compassplus.data.DialComplication
 import com.zainb.compassplus.data.PressureUnit
 import com.zainb.compassplus.location.ForegroundLocation
 import com.zainb.compassplus.location.LocationStatus
@@ -36,6 +38,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable private data object CompassRoute : NavKey
 @Serializable private data object SettingsRoute : NavKey
+@Serializable private data object CardsRoute : NavKey
+@Serializable private data object ComplicationsRoute : NavKey
+@Serializable private data class ComplicationChoiceRoute(val slot: BorderSlot) : NavKey
 @Serializable private data object CalibrationRoute : NavKey
 @Serializable private data class BearingRoute(val initialBearing: Int) : NavKey
 @Serializable private data object PressureUnitRoute : NavKey
@@ -63,7 +68,8 @@ internal fun CompassApp(
     val showCompass = route == CompassRoute
     val calibrating = route == CalibrationRoute
     val readCompass = (showCompass || calibrating) && !isAmbient
-    val readPressure = showCompass && preferences.showBarometer && !isAmbient
+    val readPressure = showCompass && preferences.usesPressure && !isAmbient
+    val readInclination = showCompass && preferences.usesInclinometer && !isAmbient
     val readLocation = showCompass && preferences.usesLocationWhenGranted && locationGranted && !isAmbient
     val highAccuracyLocation = preferences.needsContinuousLocation
     val compassListState = rememberTransformingLazyColumnState()
@@ -71,8 +77,20 @@ internal fun CompassApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     var target by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    LifecycleResumeEffect(readCompass, readPressure, calibrating, lifecycleOwner = lifecycleOwner) {
-        if (readCompass) sensors.start(readPressure = readPressure, calibrating = calibrating)
+    LifecycleResumeEffect(
+        readCompass,
+        readPressure,
+        calibrating,
+        readInclination,
+        lifecycleOwner = lifecycleOwner,
+    ) {
+        if (readCompass) {
+            sensors.start(
+                readPressure = readPressure,
+                calibrating = calibrating,
+                readInclination = readInclination,
+            )
+        }
         onPauseOrDispose { sensors.stop() }
     }
     LifecycleResumeEffect(readLocation, highAccuracyLocation, lifecycleOwner = lifecycleOwner) {
@@ -95,20 +113,21 @@ internal fun CompassApp(
                 entry<CompassRoute> {
                     val fix = location.fix
                     val gpsAltitudeMeters = location.altitudeMeters
-                    val declination = remember(fix, gpsAltitudeMeters, preferences.magneticNorth) {
-                        if (preferences.magneticNorth) null else fix?.declination(gpsAltitudeMeters)
+                    val declination = remember(fix, gpsAltitudeMeters, preferences.usesDeclination) {
+                        if (preferences.usesDeclination) fix?.declination(gpsAltitudeMeters) else null
                     }
-                    val headingProvider = remember(sensors, declination) {
+                    val headingCorrection = if (preferences.magneticNorth) null else declination
+                    val headingProvider = remember(sensors, headingCorrection) {
                         {
                             sensors.heading?.let {
-                                normalizeBearing(it + (declination ?: 0f))
+                                normalizeBearing(it + (headingCorrection ?: 0f))
                             }
                         }
                     }
                     val state = CompassUiState(
                         preferences = preferences,
                         headingProvider = headingProvider,
-                        trueNorth = declination != null,
+                        trueNorth = headingCorrection != null,
                         compassAvailable = sensors.compassAvailable,
                         accuracy = sensors.accuracy,
                         pressure = sensors.pressure,
@@ -122,16 +141,23 @@ internal fun CompassApp(
                         gpsAltitudeMeters = gpsAltitudeMeters,
                         target = target,
                         locationSettingsRequired = locationSettingsRequired,
+                        declination = declination,
+                        inclinationProvider = remember(sensors) { { sensors.inclination } },
                     )
                     val actions = remember(
                         headingProvider,
                         target,
                         onRequestLocationPermission,
                         onOpenLocationSettings,
+                        location,
+                        highAccuracyLocation,
                     ) {
                         CompassActions(
                             onLocationPermission = onRequestLocationPermission,
                             onLocationSettings = onOpenLocationSettings,
+                            onRefreshLocation = {
+                                location.refresh(highAccuracy = highAccuracyLocation)
+                            },
                             onBearing = {
                                 val initial = defaultBearingSelection(target, headingProvider())
                                 backStack.add(BearingRoute(initial))
@@ -175,7 +201,38 @@ internal fun CompassApp(
                         },
                         onPressureUnit = { backStack.add(PressureUnitRoute) },
                         onCoordinateFormat = { backStack.add(CoordinateFormatRoute) },
+                        onCards = { backStack.add(CardsRoute) },
+                        onComplications = { backStack.add(ComplicationsRoute) },
                     )
+                }
+                entry<CardsRoute> {
+                    CardsSettingsScreen(preferences, onPreferencesChange)
+                }
+                entry<ComplicationsRoute> {
+                    ComplicationsSettingsScreen(preferences) { slot ->
+                        backStack.add(ComplicationChoiceRoute(slot))
+                    }
+                }
+                entry<ComplicationChoiceRoute> { key ->
+                    ChoiceScreen(
+                        title = key.slot.label,
+                        options = DialComplication.entries,
+                        selected = preferences.complicationAt(key.slot),
+                        label = { stringResource(it.label) },
+                        detail = { option ->
+                            when (option) {
+                                DialComplication.COMBINED_ALTITUDE -> stringResource(R.string.altitude_combined_detail)
+                                DialComplication.GPS_ALTITUDE -> stringResource(R.string.altitude_gps_only_detail)
+                                DialComplication.BAROMETRIC_ALTITUDE -> stringResource(R.string.altitude_barometer_only_detail)
+                                else -> null
+                            }
+                        },
+                    ) {
+                        onPreferencesChange(
+                            preferences.copy(borderComplications = preferences.borderComplications + (key.slot to it)),
+                        )
+                        backStack.removeLastOrNull()
+                    }
                 }
                 entry<PressureUnitRoute> {
                     ChoiceScreen(

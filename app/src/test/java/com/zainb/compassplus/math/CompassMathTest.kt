@@ -3,7 +3,9 @@ package com.zainb.compassplus.math
 import com.zainb.compassplus.data.CoordinateFormat
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CompassMathTest {
@@ -33,15 +35,39 @@ class CompassMathTest {
     }
 
     @Test
-    fun dmsRoundingCarriesIntoTheNextDegree() {
-        assertEquals(Dms(13, 0, 0), toDms(-12.99999))
-        assertEquals(Dms(33, 51, 35), toDms(-33.859722))
+    fun dmsKeepsFractionalSecondsAndCarriesWhenRounded() {
+        // One conversion serves both displays: the coordinates card shows the fraction, the bezel
+        // rounds it. Rounding must carry, so 12°59′59.964″ becomes 13° rather than 12°59′60″.
+        val almostThirteen = toDms(-12.99999)
+        assertEquals(12, almostThirteen.degrees)
+        assertEquals(59, almostThirteen.minutes)
+        assertEquals(59.964, almostThirteen.seconds, 0.001)
+        assertEquals(Dms(13, 0, 0.0), almostThirteen.roundedToSeconds())
+
+        assertEquals(Dms(33, 51, 35.0), toDms(-33.859722).roundedToSeconds())
     }
 
     @Test
     fun utmProjectsWgs84InBothHemispheres() {
-        assertEquals(Utm(31, true, 500000, 0), toUtm(0.0, 3.0))
-        assertEquals(Utm(56, false, 500000, 5017050), toUtm(-45.0, 153.0))
+        // Compared component-wise with a tolerance rather than by value equality: easting and
+        // northing are unrounded metres now, and exact Double comparison would pin the test to
+        // whatever Proj4J's last bit happens to be.
+        val northern = toUtm(0.0, 3.0)!!
+        assertEquals(31, northern.zone)
+        assertTrue(northern.north)
+        assertEquals(500000.0, northern.easting, 0.5)
+        assertEquals(0.0, northern.northing, 0.5)
+
+        val southern = toUtm(-45.0, 153.0)!!
+        assertEquals(56, southern.zone)
+        assertFalse(southern.north)
+        assertEquals(500000.0, southern.easting, 0.5)
+        assertEquals(5017050.0, southern.northing, 0.5)
+    }
+
+    @Test
+    fun utmProjectionRetainsSubMeterPrecision() {
+        assertEquals(500000.111275, toUtm(0.0, 3.000001)!!.easting, 0.000001)
     }
 
     @Test

@@ -6,6 +6,7 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import org.locationtech.proj4j.CRSFactory
 import org.locationtech.proj4j.CoordinateTransform
@@ -26,14 +27,46 @@ internal fun parseBearing(text: String): Int? =
 internal fun metersToUnits(meters: Double, imperial: Boolean): Int =
     (if (imperial) meters / 0.3048 else meters).roundToInt()
 
-internal data class Dms(val degrees: Int, val minutes: Int, val seconds: Int)
+/**
+ * A sexagesimal angle. [seconds] keeps its fraction so one conversion can serve both precisions:
+ * the coordinates card shows the fraction, the bezel calls [roundedToSeconds] first.
+ */
+internal data class Dms(val degrees: Int, val minutes: Int, val seconds: Double)
 
 internal fun toDms(value: Double): Dms {
-    val seconds = (abs(value) * 3600).roundToInt()
-    return Dms(seconds / 3600, seconds / 60 % 60, seconds % 60)
+    val totalSeconds = abs(value) * 3600.0
+    val wholeMinutes = floor(totalSeconds / 60.0).toInt()
+    return Dms(
+        degrees = wholeMinutes / 60,
+        minutes = wholeMinutes % 60,
+        seconds = totalSeconds - wholeMinutes * 60.0,
+    )
 }
 
-internal data class Utm(val zone: Int, val north: Boolean, val easting: Int, val northing: Int)
+/**
+ * Rounds to whole seconds, carrying into minutes and degrees so 12°59′59.96″ reads as 13°, not
+ * 12°59′60″. Rounding here rather than in [toDms] is what keeps the card and the bezel agreeing:
+ * both start from the same unrounded conversion.
+ */
+internal fun Dms.roundedToSeconds(): Dms {
+    val totalSeconds = degrees * 3600 + minutes * 60 + seconds.roundToInt()
+    return Dms(
+        degrees = totalSeconds / 3600,
+        minutes = totalSeconds / 60 % 60,
+        seconds = (totalSeconds % 60).toDouble(),
+    )
+}
+
+/**
+ * A UTM grid reference. [easting] and [northing] are metres, kept unrounded so callers can choose
+ * their own precision: the bezel rounds to whole metres, the coordinates card does not.
+ */
+internal data class Utm(
+    val zone: Int,
+    val north: Boolean,
+    val easting: Double,
+    val northing: Double,
+)
 
 private val crsFactory = CRSFactory()
 private val transformFactory = CoordinateTransformFactory()
@@ -74,7 +107,7 @@ internal fun toUtm(latitude: Double, longitude: Double): Utm? {
     }
     val north = latitude >= 0
     val projected = projectToUtm(zone, north, latitude, longitude)
-    return Utm(zone, north, projected.x.roundToInt(), projected.y.roundToInt())
+    return Utm(zone, north, projected.x, projected.y)
 }
 
 internal data class CardinalDirections(
@@ -108,19 +141,40 @@ internal fun formatBorderCoordinates(
             )
         }
         CoordinateFormat.DMS -> {
-            val lat = toDms(latitude)
-            val lon = toDms(longitude)
+            val lat = toDms(latitude).roundedToSeconds()
+            val lon = toDms(longitude).roundedToSeconds()
             Pair(
-                String.format(locale, "%d°%02d′%02d″%s", lat.degrees, lat.minutes, lat.seconds, ns),
-                String.format(locale, "%d°%02d′%02d″%s", lon.degrees, lon.minutes, lon.seconds, ew),
+                String.format(
+                    locale,
+                    "%d°%02d′%02d″%s",
+                    lat.degrees,
+                    lat.minutes,
+                    lat.seconds.toInt(),
+                    ns,
+                ),
+                String.format(
+                    locale,
+                    "%d°%02d′%02d″%s",
+                    lon.degrees,
+                    lon.minutes,
+                    lon.seconds.toInt(),
+                    ew,
+                ),
             )
         }
         CoordinateFormat.UTM -> {
             val utm = toUtm(latitude, longitude) ?: return null
             val band = cardinals.utmBand(utm.north)
             Pair(
-                String.format(locale, "%d%s %d%s", utm.zone, band, utm.easting, cardinals.east),
-                String.format(locale, "%d%s", utm.northing, cardinals.north),
+                String.format(
+                    locale,
+                    "%d%s %d%s",
+                    utm.zone,
+                    band,
+                    utm.easting.roundToInt(),
+                    cardinals.east,
+                ),
+                String.format(locale, "%d%s", utm.northing.roundToInt(), cardinals.north),
             )
         }
     }
