@@ -52,8 +52,8 @@
     <string name="longitude">Longitude</string>
     <string name="declination">Declination</string>
     <string name="declination_border">Δ %1$s</string>
-    <string name="declination_fix_age">Fix from %1$s · tap to update</string>
-    <string name="declination_fix_fresh">Fix just now · tap to update</string>
+    <string name="declination_fix_age">Fix from %1$s\nTap to update</string>
+    <string name="declination_fix_fresh">Fix just now\nTap to update</string>
     <string name="decimal_degrees">%1$s°</string>
     <string name="pitch_roll">Pitch / roll</string>
     <string name="inclinometer">Inclinometer</string>
@@ -63,7 +63,7 @@
     <string name="tilt_clear_zero">Relative to zero · tap to reset</string>
     <string name="inclination_border">%1$d°/%2$d°</string>
     <string name="barometric_pressure">Barometric pressure</string>
-    <string name="altitude_combined">Altimeter + barometer</string>
+    <string name="altitude_combined">Altimeter + Barometer</string>
     <string name="altitude_gps_only">Altimeter only</string>
     <string name="altitude_barometer_only">Barometer only</string>
     <string name="altitude_combined_detail">GPS altitude with barometric fallback</string>
@@ -84,7 +84,7 @@
     <string name="barometer">Barometer</string>
     <string name="barometer_unavailable">No pressure sensor</string>
     <string name="waiting_pressure">Waiting for pressure…</string>
-    <string name="converted_altitude_detail">Barometric altitude: %1$s</string>
+    <string name="converted_altitude_detail">Barometric altitude:\n%1$s</string>
     <string name="altimeter">Altimeter</string>
     <string name="altitude_source_gps">GPS altitude</string>
     <string name="altitude_source_barometer">Converted from pressure</string>
