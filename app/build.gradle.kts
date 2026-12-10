@@ -1,8 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Release signing: read from keystore.properties (local, gitignored) or environment variables (CI).
+// When neither is present, release builds are produced unsigned.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun signingValue(key: String, env: String): String? =
+    keystoreProperties.getProperty(key) ?: providers.environmentVariable(env).orNull
 
 android {
     namespace = "com.zainb.compassplus"
@@ -20,8 +32,20 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        signingValue("storeFile", "COMPASS_KEYSTORE_PATH")?.let { storePath ->
+            create("release") {
+                storeFile = rootProject.file(storePath)
+                storePassword = signingValue("storePassword", "COMPASS_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "COMPASS_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "COMPASS_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
