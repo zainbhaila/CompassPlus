@@ -25,8 +25,8 @@ jobs:
         with:
           ref: ${{ github.head_ref }}
           fetch-depth: 0
-          # Commits pushed with GITHUB_TOKEN don't trigger CI; a personal access token does
-          token: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
+          # Require an event-triggering token so the version commit receives CI checks.
+          token: ${{ secrets.VERSION_BUMP_TOKEN }}
 
       - name: Compute version
         id: version
