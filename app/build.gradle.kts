@@ -16,6 +16,11 @@ val keystoreProperties = Properties().apply {
 fun signingValue(key: String, env: String): String? =
     keystoreProperties.getProperty(key) ?: providers.environmentVariable(env).orNull
 
+// App version, bumped automatically on pull requests by .github/workflows/version-bump.yml.
+val versionProperties = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.zainb.compassplus"
     compileSdk {
@@ -28,8 +33,8 @@ android {
         applicationId = "com.zainb.compassplus"
         minSdk = 34
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = versionProperties.getProperty("versionCode").trim().toInt()
+        versionName = versionProperties.getProperty("versionName").trim()
     }
 
     signingConfigs {

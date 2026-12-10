@@ -1,0 +1,50 @@
+name: Version bump
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version-bump-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bump:
+    name: Version bump
+    # Branches in forks can't be pushed to
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+          # Require an event-triggering token so the version commit receives CI checks.
+          token: ${{ secrets.VERSION_BUMP_TOKEN }}
+
+      - name: Compute version
+        id: version
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          SKIP_BUMP: ${{ contains(github.event.pull_request.labels.*.name, 'skip-version') }}
+        run: bash .github/scripts/bump-version.sh
+
+      - name: Commit version
+        if: steps.version.outputs.changed == 'true'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add version.properties
+          git commit -m "chore(version): set version to $VERSION ($CODE)"
+          git push origin "HEAD:$HEAD_REF"
