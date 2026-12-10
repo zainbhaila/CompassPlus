@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Build
+            tasks: assembleDebug assembleRelease
+          - name: Lint
+            tasks: lintDebug
+          - name: Test
+            tasks: testDebugUnitTest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Matches toolchainVersion in gradle/gradle-daemon-jvm.properties
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      # Also validates the Gradle wrapper JAR
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: ${{ matrix.name }}
+        run: ./gradlew ${{ matrix.tasks }}
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}-reports
+          path: app/build/reports/
+          if-no-files-found: ignore
