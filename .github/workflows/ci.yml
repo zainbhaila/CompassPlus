@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:
           - name: Build
-            tasks: assembleDebug assembleRelease
+            tasks: assembleDebug assembleRelease bundleRelease
           - name: Lint
             tasks: lintDebug
           - name: Test
